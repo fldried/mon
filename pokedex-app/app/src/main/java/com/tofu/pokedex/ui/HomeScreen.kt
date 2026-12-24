@@ -13,11 +13,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -53,11 +58,15 @@ private sealed interface HomeState {
 fun HomeScreen(
     repository: PokeRepository,
     settings: AppSettings,
+    favorites: Set<Int>,
+    onToggleFavorite: (Int) -> Unit,
     onPokemonClick: (Int) -> Unit,
+    onTeamClick: () -> Unit,
     onSettingsClick: () -> Unit
 ) {
     var state by remember { mutableStateOf<HomeState>(HomeState.Loading) }
     var query by remember { mutableStateOf("") }
+    var favoritesOnly by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableStateOf(0) }
 
     LaunchedEffect(reloadKey) {
@@ -71,6 +80,12 @@ fun HomeScreen(
             TopAppBar(
                 title = { Text("Pokédex") },
                 actions = {
+                    IconButton(onClick = onTeamClick) {
+                        Icon(
+                            Icons.Filled.Groups,
+                            contentDescription = if (settings.language == "de") "Team" else "Team"
+                        )
+                    }
                     IconButton(onClick = onSettingsClick) {
                         Icon(Icons.Filled.Settings, contentDescription = "Settings")
                     }
@@ -96,6 +111,34 @@ fun HomeScreen(
                 singleLine = true
             )
 
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = !favoritesOnly,
+                    onClick = { favoritesOnly = false },
+                    label = { Text(if (settings.language == "de") "Alle" else "All") }
+                )
+                FilterChip(
+                    selected = favoritesOnly,
+                    onClick = { favoritesOnly = true },
+                    label = {
+                        Text(
+                            (if (settings.language == "de") "Favoriten" else "Favorites") +
+                                " (${favorites.size})"
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Filled.Star,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+            }
+
             when (val s = state) {
                 HomeState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) {
                     CircularProgressIndicator()
@@ -111,21 +154,51 @@ fun HomeScreen(
                     }
                 }
                 is HomeState.Ready -> {
-                    val filtered = remember(s.entries, query, settings.language) {
+                    val filtered = remember(
+                        s.entries, query, settings.language, favoritesOnly, favorites
+                    ) {
                         val q = query.trim().lowercase()
-                        if (q.isEmpty()) s.entries
-                        else s.entries.filter { entry ->
-                            entry.slug.contains(q) ||
-                                entry.displayName(settings.language).lowercase().contains(q) ||
-                                entry.id.toString() == q
+                        s.entries.filter { entry ->
+                            (!favoritesOnly || entry.id in favorites) &&
+                                (q.isEmpty() ||
+                                    entry.slug.contains(q) ||
+                                    entry.displayName(settings.language)
+                                        .lowercase().contains(q) ||
+                                    entry.id.toString() == q)
                         }
                     }
-                    LazyColumn(
-                        contentPadding = PaddingValues(vertical = 8.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(filtered, key = { it.id }) { entry ->
-                            PokemonRow(entry, settings) { onPokemonClick(entry.id) }
+                    if (filtered.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), Alignment.Center) {
+                            Text(
+                                when {
+                                    favoritesOnly && favorites.isEmpty() ->
+                                        if (settings.language == "de")
+                                            "Noch keine Favoriten. Tippe auf den Stern " +
+                                                "bei einem Pokémon."
+                                        else "No favorites yet. Tap the star " +
+                                            "on a Pokémon."
+                                    else ->
+                                        if (settings.language == "de") "Nichts gefunden."
+                                        else "Nothing found."
+                                },
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(24.dp)
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(vertical = 8.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(filtered, key = { it.id }) { entry ->
+                                PokemonRow(
+                                    entry = entry,
+                                    settings = settings,
+                                    isFavorite = entry.id in favorites,
+                                    onToggleFavorite = { onToggleFavorite(entry.id) },
+                                    onClick = { onPokemonClick(entry.id) }
+                                )
+                            }
                         }
                     }
                 }
@@ -138,6 +211,8 @@ fun HomeScreen(
 private fun PokemonRow(
     entry: PokemonListEntry,
     settings: AppSettings,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
     onClick: () -> Unit
 ) {
     val artwork = settings.spriteStyle == SpriteStyle.ARTWORK
@@ -157,7 +232,11 @@ private fun PokemonRow(
             modifier = Modifier.size(if (artwork) 56.dp else 48.dp),
             contentScale = ContentScale.Fit
         )
-        Column(Modifier.padding(start = 16.dp)) {
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(start = 16.dp)
+        ) {
             Text(
                 entry.displayName(settings.language),
                 style = MaterialTheme.typography.titleMedium
@@ -166,6 +245,19 @@ private fun PokemonRow(
                 "#%04d".format(entry.id),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        IconButton(onClick = onToggleFavorite) {
+            Icon(
+                if (isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                contentDescription = when {
+                    isFavorite && settings.language == "de" -> "Favorit entfernen"
+                    isFavorite -> "Remove favorite"
+                    settings.language == "de" -> "Als Favorit markieren"
+                    else -> "Mark as favorite"
+                },
+                tint = if (isFavorite) Color(0xFFFFCA28)
+                else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

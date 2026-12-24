@@ -23,7 +23,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -84,6 +88,11 @@ fun DetailScreen(
     pokemonId: Int,
     repository: PokeRepository,
     settings: AppSettings,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    team: List<Int>,
+    onAddToTeam: () -> Unit,
+    onRemoveFromTeam: () -> Unit,
     onBack: () -> Unit,
     onPokemonClick: (Int) -> Unit
 ) {
@@ -132,6 +141,23 @@ fun DetailScreen(
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
+                },
+                actions = {
+                    IconButton(onClick = onToggleFavorite) {
+                        Icon(
+                            if (isFavorite) Icons.Filled.Star
+                            else Icons.Filled.StarBorder,
+                            contentDescription = when {
+                                isFavorite && settings.language == "de" ->
+                                    "Favorit entfernen"
+                                isFavorite -> "Remove favorite"
+                                settings.language == "de" -> "Als Favorit markieren"
+                                else -> "Mark as favorite"
+                            },
+                            tint = if (isFavorite) Color(0xFFFFCA28)
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             )
         }
@@ -153,7 +179,15 @@ fun DetailScreen(
                         Text("Retry")
                     }
                 }
-                is DetailState.Ready -> DetailContent(s.data, settings, onPokemonClick)
+                is DetailState.Ready -> DetailContent(
+                    data = s.data,
+                    settings = settings,
+                    inTeam = pokemonId in team,
+                    teamFull = team.size >= SettingsStore.MAX_TEAM_SIZE,
+                    onAddToTeam = onAddToTeam,
+                    onRemoveFromTeam = onRemoveFromTeam,
+                    onPokemonClick = onPokemonClick
+                )
             }
         }
     }
@@ -163,6 +197,10 @@ fun DetailScreen(
 private fun DetailContent(
     data: DetailData,
     settings: AppSettings,
+    inTeam: Boolean,
+    teamFull: Boolean,
+    onAddToTeam: () -> Unit,
+    onRemoveFromTeam: () -> Unit,
     onPokemonClick: (Int) -> Unit
 ) {
     val de = settings.language == "de"
@@ -172,6 +210,15 @@ private fun DetailContent(
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         item { Header(data, settings) }
+        item {
+            TeamButton(
+                inTeam = inTeam,
+                teamFull = teamFull,
+                de = settings.language == "de",
+                onAddToTeam = onAddToTeam,
+                onRemoveFromTeam = onRemoveFromTeam
+            )
+        }
         item { StatsSection(data.pokemon, de) }
         item { FlavorSection(data.species, settings.language, de) }
         data.evolution?.let { chain ->
@@ -181,6 +228,50 @@ private fun DetailContent(
         item { HistorySection(data.pokemon, de) }
         item { EncountersSection(data.encounters, de) }
         item { TcgSection(data.tcg, de) }
+    }
+}
+
+@Composable
+private fun TeamButton(
+    inTeam: Boolean,
+    teamFull: Boolean,
+    de: Boolean,
+    onAddToTeam: () -> Unit,
+    onRemoveFromTeam: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (inTeam) {
+            OutlinedButton(onClick = onRemoveFromTeam) {
+                Icon(
+                    Icons.Filled.Groups,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(if (de) "Im Team — entfernen" else "In team — remove")
+            }
+        } else {
+            Button(onClick = onAddToTeam, enabled = !teamFull) {
+                Icon(
+                    Icons.Filled.Groups,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    when {
+                        teamFull && de -> "Team voll (6/6)"
+                        teamFull -> "Team full (6/6)"
+                        de -> "Zum Team hinzufügen"
+                        else -> "Add to team"
+                    }
+                )
+            }
+        }
     }
 }
 

@@ -8,7 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -22,6 +22,8 @@ import com.tofu.pokedex.ui.HomeScreen
 import com.tofu.pokedex.ui.PokedexTheme
 import com.tofu.pokedex.ui.SettingsScreen
 import com.tofu.pokedex.ui.SettingsStore
+import com.tofu.pokedex.ui.TeamScreen
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,6 +39,11 @@ class MainActivity : ComponentActivity() {
                 ) {
                     val settings by settingsStore.settings
                         .collectAsState(initial = AppSettings())
+                    val favorites by settingsStore.favorites
+                        .collectAsState(initial = emptySet())
+                    val team by settingsStore.team
+                        .collectAsState(initial = emptyList())
+                    val scope = rememberCoroutineScope()
                     val navController = rememberNavController()
 
                     NavHost(navController = navController, startDestination = "home") {
@@ -44,9 +51,14 @@ class MainActivity : ComponentActivity() {
                             HomeScreen(
                                 repository = repository,
                                 settings = settings,
+                                favorites = favorites,
+                                onToggleFavorite = { id ->
+                                    scope.launch { settingsStore.toggleFavorite(id) }
+                                },
                                 onPokemonClick = { id ->
                                     navController.navigate("detail/$id")
                                 },
+                                onTeamClick = { navController.navigate("team") },
                                 onSettingsClick = { navController.navigate("settings") }
                             )
                         }
@@ -61,9 +73,41 @@ class MainActivity : ComponentActivity() {
                                 pokemonId = id,
                                 repository = repository,
                                 settings = settings,
+                                isFavorite = id in favorites,
+                                onToggleFavorite = {
+                                    scope.launch { settingsStore.toggleFavorite(id) }
+                                },
+                                team = team,
+                                onAddToTeam = {
+                                    scope.launch { settingsStore.addToTeam(id) }
+                                },
+                                onRemoveFromTeam = {
+                                    scope.launch { settingsStore.removeFromTeam(id) }
+                                },
                                 onBack = { navController.popBackStack() },
                                 onPokemonClick = { nextId ->
                                     navController.navigate("detail/$nextId")
+                                }
+                            )
+                        }
+                        composable("team") {
+                            TeamScreen(
+                                repository = repository,
+                                settings = settings,
+                                team = team,
+                                favorites = favorites,
+                                onBack = { navController.popBackStack() },
+                                onPokemonClick = { id ->
+                                    navController.navigate("detail/$id")
+                                },
+                                onAddToTeam = { id ->
+                                    scope.launch { settingsStore.addToTeam(id) }
+                                },
+                                onRemoveFromTeam = { id ->
+                                    scope.launch { settingsStore.removeFromTeam(id) }
+                                },
+                                onClearTeam = {
+                                    scope.launch { settingsStore.clearTeam() }
                                 }
                             )
                         }

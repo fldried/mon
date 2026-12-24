@@ -16,9 +16,27 @@ existing ones hide the interesting stuff behind dropdowns and paywalls.
 ### Home
 - Searchable list of all 1025 species (id, name, sprite/artwork).
 - Search matches English slug, localized name, or dex number.
+- Star toggle on every row; **All / Favorites** filter chips show
+  favorites only (persisted via DataStore).
+- Team icon in the top bar opens the team builder.
 - General data loads on startup; responses are disk-cached for a week
   (OkHttp cache, 100 MB) per PokéAPI fair-use guidance, so repeat launches
   are fast and mostly offline-capable.
+
+### Favorites + team builder (persisted via DataStore)
+- Favorite any Pokémon from the home list or the star in the detail
+  top bar; favorites survive restarts.
+- Team of up to 6 (ordered, no duplicates): add/remove from the detail
+  screen ("Add to team" / "In team — remove", disabled when full) or
+  quick-add from favorites on the team screen.
+- Team screen shows all 6 slots (empty ones included), sprite, localized
+  name, and types; tap a member for its detail screen, X removes it,
+  "Clear" empties the team.
+- **Defensive coverage**: for each of the 18 attacking types, how many
+  members are weak / resistant / immune (hardcoded Gen VI+ type chart,
+  dual types multiplied).
+- **STAB coverage**: which types the team hits super-effectively with
+  its own types, and which it doesn't. All visible at once, no dropdowns.
 
 ### Settings (persisted via DataStore)
 - Language: **English / Deutsch** — names and Pokédex entries.
@@ -125,7 +143,6 @@ dependencies from Google Maven / Maven Central.
   learn methods and level-up levels.
 - Form/variety detail pages (Mega, regional forms) with their own stats,
   types, and sprites.
-- Favorites + team builder with type-coverage analysis.
 - Ability descriptions (localized), type effectiveness chart per Pokémon.
 - Shiny sprite toggle; cry playback (PokéAPI `cries`).
 - Offline-first database (Room) seeded from the cache.
@@ -138,11 +155,13 @@ app/src/main/java/com/tofu/pokedex/
   MainActivity.kt          navigation host
   data/Models.kt           PokéAPI + TCG response models
   data/PokeRepository.kt   OkHttp + disk cache, all endpoints
+  data/TypeChart.kt        type-effectiveness chart + localized type names
   ui/HomeScreen.kt         searchable species list
   ui/DetailScreen.kt       stats, entries pager, evolution, trivia,
                            history, encounters, TCG grid
   ui/SettingsScreen.kt     language + sprite style toggles
-  ui/SettingsStore.kt      DataStore persistence
+  ui/TeamScreen.kt         team slots, favorites quick-add, coverage analysis
+  ui/SettingsStore.kt      DataStore persistence (settings, favorites, team)
   ui/Theme.kt              Material 3 dark theme, type colors
 ```
 
