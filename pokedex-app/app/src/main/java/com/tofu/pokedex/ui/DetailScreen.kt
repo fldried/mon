@@ -1,0 +1,856 @@
+package com.tofu.pokedex.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.tofu.pokedex.data.ChainLink
+import com.tofu.pokedex.data.Encounter
+import com.tofu.pokedex.data.EvolutionDetail
+import com.tofu.pokedex.data.PokeRepository
+import com.tofu.pokedex.data.PokemonDetail
+import com.tofu.pokedex.data.SpeciesDetail
+import com.tofu.pokedex.data.TcgCard
+import com.tofu.pokedex.data.TcgCardsResponse
+import com.tofu.pokedex.data.prettify
+import com.tofu.pokedex.data.spriteUrl
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+
+private data class DetailData(
+    val pokemon: PokemonDetail,
+    val species: SpeciesDetail,
+    val evolution: ChainLink?,
+    val encounters: List<Encounter>,
+    val tcg: TcgCardsResponse?
+)
+
+private sealed interface DetailState {
+    data object Loading : DetailState
+    data class Ready(val data: DetailData) : DetailState
+    data class Error(val message: String) : DetailState
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DetailScreen(
+    pokemonId: Int,
+    repository: PokeRepository,
+    settings: AppSettings,
+    onBack: () -> Unit,
+    onPokemonClick: (Int) -> Unit
+) {
+    var state by remember(pokemonId) { mutableStateOf<DetailState>(DetailState.Loading) }
+    var reloadKey by remember { mutableStateOf(0) }
+
+    LaunchedEffect(pokemonId, reloadKey) {
+        state = DetailState.Loading
+        state = runCatching {
+            coroutineScope {
+                val pokemon = async { repository.pokemon(pokemonId) }
+                val species = async { repository.species(pokemonId) }
+                val encounters = async {
+                    runCatching { repository.encounters(pokemonId) }.getOrDefault(emptyList())
+                }
+                val p = pokemon.await()
+                val s = species.await()
+                val evolution = s.evolutionChain?.url?.let { url ->
+                    async { runCatching { repository.evolutionChain(url).chain }.getOrNull() }
+                }?.await()
+                // TCG search by English base species name so forms still match.
+                val tcg = async {
+                    runCatching { repository.tcgCards(prettify(s.name)) }.getOrNull()
+                }.await()
+                DetailState.Ready(
+                    DetailData(p, s, evolution, encounters.await(), tcg)
+                ) as DetailState
+            }
+        }.getOrElse { DetailState.Error(it.message ?: "Failed to load") }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        when (val s = state) {
+                            is DetailState.Ready ->
+                                s.data.species.localizedName(settings.language)
+                                    ?: prettify(s.data.species.name)
+                            else -> "#%04d".format(pokemonId)
+                        }
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            when (val s = state) {
+                DetailState.Loading ->
+                    CircularProgressIndicator(Modifier.align(Alignment.Center))
+                is DetailState.Error -> Column(
+                    Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("Couldn't load this Pokémon.\n${s.message}")
+                    Button(onClick = { reloadKey++ }, Modifier.padding(top = 16.dp)) {
+                        Text("Retry")
+                    }
+                }
+                is DetailState.Ready -> DetailContent(s.data, settings, onPokemonClick)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailContent(
+    data: DetailData,
+    settings: AppSettings,
+    onPokemonClick: (Int) -> Unit
+) {
+    val de = settings.language == "de"
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        item { Header(data, settings) }
+        item { StatsSection(data.pokemon, de) }
+        item { FlavorSection(data.species, settings.language, de) }
+        data.evolution?.let { chain ->
+            item { EvolutionSection(chain, settings, onPokemonClick, de) }
+        }
+        item { TriviaSection(data, settings.language, de) }
+        item { HistorySection(data.pokemon, de) }
+        item { EncountersSection(data.encounters, de) }
+        item { TcgSection(data.tcg, de) }
+    }
+}
+
+// ------------------------------------------------------------------- header
+
+@Composable
+private fun Header(data: DetailData, settings: AppSettings) {
+    val p = data.pokemon
+    val artwork = settings.spriteStyle == SpriteStyle.ARTWORK
+    val imageUrl = if (artwork) {
+        p.sprites.other?.officialArtwork?.frontDefault ?: spriteUrl(p.id, true)
+    } else {
+        p.sprites.frontDefault ?: spriteUrl(p.id, false)
+    }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        AsyncImage(
+            model = ImageRequest.Builder(LocalContext.current)
+                .data(imageUrl).crossfade(true).build(),
+            contentDescription = p.name,
+            modifier = Modifier.size(if (artwork) 220.dp else 160.dp),
+            contentScale = ContentScale.Fit
+        )
+        Text(
+            data.species.localizedName(settings.language) ?: prettify(data.species.name),
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            "#%04d".format(p.id),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            p.types.sortedBy { it.slot }.forEach { TypeChip(it.type.name) }
+        }
+        Spacer(Modifier.height(12.dp))
+        val de = settings.language == "de"
+        FactRow(if (de) "Größe" else "Height", "%.1f m".format(p.height / 10.0))
+        FactRow(if (de) "Gewicht" else "Weight", "%.1f kg".format(p.weight / 10.0))
+        p.baseExperience?.let {
+            FactRow(if (de) "Basis-Erfahrung" else "Base experience", it.toString())
+        }
+        p.abilities.sortedBy { it.slot }.forEach { slot ->
+            FactRow(
+                if (de) "Fähigkeit" else "Ability",
+                prettify(slot.ability.name) +
+                    if (slot.isHidden) (if (de) " (versteckt)" else " (hidden)") else ""
+            )
+        }
+    }
+}
+
+@Composable
+fun TypeChip(type: String) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(typeColor(type))
+            .padding(horizontal = 14.dp, vertical = 4.dp)
+    ) {
+        Text(
+            prettify(type),
+            color = Color.White,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+fun FactRow(label: String, value: String) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
+    ) {
+        Text(
+            label,
+            Modifier.weight(1f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Text(
+            value,
+            Modifier.weight(1.4f),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+fun SectionTitle(title: String) {
+    Text(
+        title,
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(bottom = 8.dp)
+    )
+}
+
+// -------------------------------------------------------------------- stats
+
+@Composable
+private fun StatsSection(pokemon: PokemonDetail, de: Boolean) {
+    Column {
+        SectionTitle(if (de) "Basiswerte" else "Base stats")
+        var total = 0
+        pokemon.stats.forEach { slot ->
+            total += slot.baseStat
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    statLabel(slot.stat.name, de),
+                    Modifier.width(110.dp),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    slot.baseStat.toString(),
+                    Modifier.width(40.dp),
+                    fontWeight = FontWeight.Bold
+                )
+                LinearProgressIndicator(
+                    progress = { (slot.baseStat / 255f).coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(5.dp)),
+                    color = when {
+                        slot.baseStat >= 120 -> Color(0xFF66BB6A)
+                        slot.baseStat >= 90 -> Color(0xFF9CCC65)
+                        slot.baseStat >= 60 -> Color(0xFFFFCA28)
+                        else -> Color(0xFFEF5350)
+                    }
+                )
+            }
+        }
+        FactRow(if (de) "Gesamt" else "Total", total.toString())
+    }
+}
+
+private fun statLabel(stat: String, de: Boolean): String = when (stat) {
+    "hp" -> "HP"
+    "attack" -> if (de) "Angriff" else "Attack"
+    "defense" -> if (de) "Verteidigung" else "Defense"
+    "special-attack" -> if (de) "Spez.-Angriff" else "Sp. Atk"
+    "special-defense" -> if (de) "Spez.-Verteidigung" else "Sp. Def"
+    "speed" -> if (de) "Initiative" else "Speed"
+    else -> prettify(stat)
+}
+
+// ------------------------------------------------- flavor entries (no menus)
+
+@Composable
+private fun FlavorSection(species: SpeciesDetail, language: String, de: Boolean) {
+    // Every entry for the language, one per game version, swipe sideways.
+    // Nothing hidden behind a dropdown — that was the whole point.
+    val entries = remember(species, language) {
+        species.flavorTextEntries
+            .filter { it.language.name == language }
+            .distinctBy { it.version.name }
+            .sortedBy { it.version.id ?: Int.MAX_VALUE }
+    }
+    Column {
+        SectionTitle(
+            if (de) "Pokédex-Einträge (${entries.size})"
+            else "Pokédex entries (${entries.size})"
+        )
+        if (entries.isEmpty()) {
+            Text(
+                if (de) "Keine Einträge in dieser Sprache."
+                else "No entries in this language.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            return@Column
+        }
+        val pagerState = rememberPagerState(pageCount = { entries.size })
+        HorizontalPager(state = pagerState) { page ->
+            val entry = entries[page]
+            Card(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(end = 8.dp)
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        "Pokémon " + prettify(entry.version.name),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        entry.flavorText.replace("\n", " ").replace("\u000C", " "),
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "${pagerState.currentPage + 1} / ${entries.size}  ·  " +
+                if (de) "seitlich wischen" else "swipe sideways",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+// ---------------------------------------------------------------- evolution
+
+private data class EvolutionNode(
+    val speciesId: Int?,
+    val speciesSlug: String,
+    val fromSlug: String?,
+    val methods: List<String>
+)
+
+private fun flattenChain(
+    link: ChainLink,
+    fromSlug: String?,
+    de: Boolean,
+    out: MutableList<EvolutionNode>
+) {
+    out += EvolutionNode(
+        speciesId = link.species.id,
+        speciesSlug = link.species.name,
+        fromSlug = fromSlug,
+        methods = link.evolutionDetails.map { describeEvolution(it, de) }
+    )
+    link.evolvesTo.forEach { flattenChain(it, link.species.name, de, out) }
+}
+
+/** Human-readable evolution method from PokéAPI evolution_details. */
+fun describeEvolution(d: EvolutionDetail, de: Boolean): String {
+    val parts = mutableListOf<String>()
+    when (d.trigger?.name) {
+        "level-up" -> parts += if (de) "Levelaufstieg" else "Level up"
+        "trade" -> parts += if (de) "Tausch" else "Trade"
+        "use-item" -> parts += if (de) "Item einsetzen" else "Use item"
+        "shed" -> parts += if (de) "Häutung" else "Shed"
+        "spin" -> parts += if (de) "Drehen" else "Spin"
+        "tower-of-darkness" -> parts += "Tower of Darkness"
+        "tower-of-waters" -> parts += "Tower of Waters"
+        "three-critical-hits" -> parts += if (de) "3 Volltreffer" else "3 critical hits"
+        "take-damage" -> parts += if (de) "Schaden nehmen" else "Take damage"
+        "other" -> parts += if (de) "Sonstiges" else "Other"
+        null -> Unit
+        else -> parts += prettify(d.trigger.name)
+    }
+    d.minLevel?.let { parts += "Lv. $it" }
+    d.item?.let { parts += prettify(it.name) }
+    d.heldItem?.let {
+        parts += (if (de) "hält " else "holding ") + prettify(it.name)
+    }
+    d.tradeSpecies?.let {
+        parts += (if (de) "gegen " else "for ") + prettify(it.name)
+    }
+    d.minHappiness?.let {
+        parts += (if (de) "Freundschaft ≥ " else "happiness ≥ ") + it
+    }
+    d.minAffection?.let {
+        parts += (if (de) "Zuneigung ≥ " else "affection ≥ ") + it
+    }
+    d.minBeauty?.let {
+        parts += (if (de) "Schönheit ≥ " else "beauty ≥ ") + it
+    }
+    if (d.timeOfDay.isNotBlank()) {
+        parts += when (d.timeOfDay) {
+            "day" -> if (de) "tagsüber" else "daytime"
+            "night" -> if (de) "nachts" else "nighttime"
+            "dusk" -> if (de) "Abenddämmerung" else "dusk"
+            else -> d.timeOfDay
+        }
+    }
+    d.knownMove?.let {
+        parts += (if (de) "kennt " else "knows ") + prettify(it.name)
+    }
+    d.knownMoveType?.let {
+        parts += (if (de) "kennt " else "knows a ") + prettify(it.name) +
+            (if (de) "-Attacke" else " move")
+    }
+    d.location?.let {
+        parts += (if (de) "bei " else "at ") + prettify(it.name)
+    }
+    d.partySpecies?.let {
+        parts += (if (de) "mit " else "with ") + prettify(it.name) +
+            (if (de) " im Team" else " in party")
+    }
+    d.partyType?.let {
+        parts += (if (de) "mit " else "with a ") + prettify(it.name) +
+            (if (de) "-Pokémon im Team" else " Pokémon in party")
+    }
+    d.relativePhysicalStats?.let {
+        parts += when {
+            it > 0 -> if (de) "Angriff > Verteidigung" else "Attack > Defense"
+            it < 0 -> if (de) "Angriff < Verteidigung" else "Attack < Defense"
+            else -> if (de) "Angriff = Verteidigung" else "Attack = Defense"
+        }
+    }
+    d.gender?.let {
+        parts += when (it) {
+            1 -> if (de) "weiblich" else "female"
+            2 -> if (de) "männlich" else "male"
+            else -> ""
+        }
+    }
+    if (d.needsOverworldRain) parts += if (de) "bei Regen" else "while raining"
+    if (d.turnUpsideDown) parts += if (de) "Konsole umdrehen" else "turn console upside down"
+    return parts.filter { it.isNotBlank() }.joinToString(" · ")
+        .ifBlank { if (de) "Spezialmethode" else "Special method" }
+}
+
+@Composable
+private fun EvolutionSection(
+    chain: ChainLink,
+    settings: AppSettings,
+    onPokemonClick: (Int) -> Unit,
+    de: Boolean
+) {
+    val nodes = remember(chain, de) {
+        mutableListOf<EvolutionNode>().also { flattenChain(chain, null, de, it) }
+    }
+    Column {
+        SectionTitle(if (de) "Entwicklung" else "Evolution")
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            nodes.forEach { node ->
+                Card(
+                    Modifier
+                        .width(150.dp)
+                        .clickable(enabled = node.speciesId != null) {
+                            node.speciesId?.let(onPokemonClick)
+                        }
+                ) {
+                    Column(
+                        Modifier.padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        node.speciesId?.let { id ->
+                            AsyncImage(
+                                model = ImageRequest.Builder(LocalContext.current)
+                                    .data(
+                                        spriteUrl(
+                                            id,
+                                            settings.spriteStyle == SpriteStyle.ARTWORK
+                                        )
+                                    )
+                                    .crossfade(true).build(),
+                                contentDescription = node.speciesSlug,
+                                modifier = Modifier.size(84.dp),
+                                contentScale = ContentScale.Fit
+                            )
+                        }
+                        Text(
+                            prettify(node.speciesSlug),
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        node.fromSlug?.let { from ->
+                            Text(
+                                (if (de) "aus " else "from ") + prettify(from),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        node.methods.forEach { method ->
+                            Text(
+                                method,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------- trivia
+
+@Composable
+private fun TriviaSection(data: DetailData, language: String, de: Boolean) {
+    val s = data.species
+    Column {
+        SectionTitle(if (de) "Wissenswertes" else "Trivia")
+        s.genus(language)?.let {
+            FactRow(if (de) "Kategorie" else "Genus", it)
+        }
+        s.generation?.let {
+            FactRow(
+                if (de) "Generation" else "Generation",
+                prettify(it.name.removePrefix("generation-").uppercase())
+            )
+        }
+        if (s.eggGroups.isNotEmpty()) {
+            FactRow(
+                if (de) "Ei-Gruppen" else "Egg groups",
+                s.eggGroups.joinToString(", ") { prettify(it.name) }
+            )
+        }
+        FactRow(
+            if (de) "Brutzyklen" else "Hatch cycles",
+            "${s.hatchCounter} (~${(s.hatchCounter + 1) * 256} " +
+                (if (de) "Schritte" else "steps") + ")"
+        )
+        FactRow(if (de) "Fangrate" else "Capture rate", s.captureRate.toString())
+        s.baseHappiness?.let {
+            FactRow(if (de) "Basis-Freundschaft" else "Base happiness", it.toString())
+        }
+        s.growthRate?.let {
+            FactRow(if (de) "Wachstumsrate" else "Growth rate", prettify(it.name))
+        }
+        FactRow(
+            if (de) "Geschlechterverhältnis" else "Gender ratio",
+            when {
+                s.genderRate < 0 -> if (de) "geschlechtslos" else "genderless"
+                s.genderRate == 0 -> if (de) "100 % männlich" else "100% male"
+                s.genderRate == 8 -> if (de) "100 % weiblich" else "100% female"
+                else -> {
+                    val female = s.genderRate * 12.5
+                    "${100 - female}% ♂ / $female% ♀"
+                }
+            }
+        )
+        s.shape?.let { FactRow(if (de) "Form" else "Shape", prettify(it.name)) }
+        s.color?.let { FactRow(if (de) "Farbe" else "Color", prettify(it.name)) }
+        s.habitat?.let {
+            FactRow(if (de) "Lebensraum" else "Habitat", prettify(it.name))
+        }
+        val flags = buildList {
+            if (s.isLegendary) add(if (de) "Legendär" else "Legendary")
+            if (s.isMythical) add(if (de) "Mysteriös" else "Mythical")
+            if (s.isBaby) add("Baby")
+            if (s.hasGenderDifferences) {
+                add(if (de) "Geschlechtsunterschiede" else "Gender differences")
+            }
+            if (s.formsSwitchable) {
+                add(if (de) "Formen wechselbar" else "Switchable forms")
+            }
+        }
+        if (flags.isNotEmpty()) {
+            FactRow(if (de) "Besonderheiten" else "Flags", flags.joinToString(", "))
+        }
+        if (s.varieties.size > 1) {
+            FactRow(
+                if (de) "Varianten" else "Varieties",
+                s.varieties.joinToString(", ") { prettify(it.pokemon.name) }
+            )
+        }
+    }
+}
+
+// ------------------------------------------------------------------ history
+
+@Composable
+private fun HistorySection(pokemon: PokemonDetail, de: Boolean) {
+    Column {
+        SectionTitle(if (de) "Änderungen über Generationen" else "Change history")
+        if (pokemon.pastTypes.isEmpty() && pokemon.pastAbilities.isEmpty()) {
+            Text(
+                if (de) "Keine Typ- oder Fähigkeitsänderungen bekannt."
+                else "No recorded type or ability changes.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        pokemon.pastTypes.forEach { past ->
+            FactRow(
+                (if (de) "Typ bis " else "Type until ") +
+                    prettify(past.generation.name),
+                past.types.sortedBy { it.slot }
+                    .joinToString(" / ") { prettify(it.type.name) }
+            )
+        }
+        pokemon.pastAbilities.forEach { past ->
+            FactRow(
+                (if (de) "Fähigkeiten bis " else "Abilities until ") +
+                    prettify(past.generation.name),
+                past.abilities.sortedBy { it.slot }.joinToString(", ") {
+                    prettify(it.ability.name) +
+                        if (it.isHidden) (if (de) " (versteckt)" else " (hidden)") else ""
+                }
+            )
+        }
+        Text(
+            if (de) "Historische Basiswerte folgen in einer späteren Version " +
+                "(PokéAPI führt sie nicht; Zusatzdatensatz nötig)."
+            else "Historical base stats are planned for a later version " +
+                "(PokéAPI doesn't carry them; needs a supplementary dataset).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 6.dp)
+        )
+    }
+}
+
+// --------------------------------------------------------------- encounters
+
+@Composable
+private fun EncountersSection(encounters: List<Encounter>, de: Boolean) {
+    // Group by game version: version -> lines of "location · method · Lv x–y · chance"
+    val byVersion = remember(encounters) {
+        val map = sortedMapOf<String, MutableList<String>>()
+        encounters.forEach { encounter ->
+            encounter.versionDetails.forEach { versionDetail ->
+                val lines = map.getOrPut(versionDetail.version.name) { mutableListOf() }
+                versionDetail.encounterDetails.forEach { detail ->
+                    val conditions = detail.conditionValues
+                        .joinToString(", ") { prettify(it.name) }
+                    lines += buildString {
+                        append(prettify(encounter.locationArea.name))
+                        append(" · ")
+                        append(prettify(detail.method.name))
+                        append(" · Lv. ${detail.minLevel}–${detail.maxLevel}")
+                        append(" · ${detail.chance}%")
+                        if (conditions.isNotBlank()) append(" · $conditions")
+                    }
+                }
+            }
+        }
+        map
+    }
+    Column {
+        SectionTitle(if (de) "Fundorte" else "Where to find it")
+        if (byVersion.isEmpty()) {
+            Text(
+                if (de) "Keine wilden Begegnungen verzeichnet (Event/Entwicklung/Tausch?)."
+                else "No wild encounters recorded (event/evolution/trade?).",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            return@Column
+        }
+        byVersion.forEach { (version, lines) ->
+            Text(
+                "Pokémon " + prettify(version),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.secondary,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+            )
+            val distinct = lines.distinct()
+            distinct.take(30).forEach { line ->
+                Text(line, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (distinct.size > 30) {
+                Text(
+                    "+${distinct.size - 30} " +
+                        (if (de) "weitere Einträge" else "more entries"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------- TCG
+
+@Composable
+private fun TcgSection(tcg: TcgCardsResponse?, de: Boolean) {
+    var selected by remember { mutableStateOf<TcgCard?>(null) }
+    Column {
+        SectionTitle(
+            (if (de) "Sammelkarten" else "TCG cards") +
+                (tcg?.let { " (${it.totalCount})" } ?: "")
+        )
+        when {
+            tcg == null -> Text(
+                if (de) "Karten konnten nicht geladen werden."
+                else "Couldn't load cards.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            tcg.data.isEmpty() -> Text(
+                if (de) "Keine Karten gefunden."
+                else "No cards found.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            else -> {
+                val shown = tcg.data.take(99)
+                shown.chunked(3).forEach { rowCards ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowCards.forEach { card ->
+                            AsyncImage(
+                                model = ImageRequest.Builder(LocalContext.current)
+                                    .data(card.images.small)
+                                    .crossfade(true).build(),
+                                contentDescription = card.name,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(0.72f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { selected = card },
+                                contentScale = ContentScale.Fit
+                            )
+                        }
+                        repeat(3 - rowCards.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                if (tcg.totalCount > shown.size) {
+                    Text(
+                        (if (de) "Zeige ${shown.size} von ${tcg.totalCount} Karten."
+                        else "Showing ${shown.size} of ${tcg.totalCount} cards."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+
+    selected?.let { card ->
+        Dialog(onDismissRequest = { selected = null }) {
+            Card {
+                Column(
+                    Modifier
+                        .padding(16.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data(card.images.large ?: card.images.small)
+                            .crossfade(true).build(),
+                        contentDescription = card.name,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(0.72f),
+                        contentScale = ContentScale.Fit
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        card.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    card.set?.let {
+                        FactRow("Set", "${it.name} (${it.series})")
+                        if (it.releaseDate.isNotBlank()) {
+                            FactRow(
+                                if (de) "Erschienen" else "Released",
+                                it.releaseDate
+                            )
+                        }
+                    }
+                    FactRow(if (de) "Nummer" else "Number", card.number)
+                    card.rarity?.let {
+                        FactRow(if (de) "Seltenheit" else "Rarity", it)
+                    }
+                    card.artist?.let {
+                        FactRow(if (de) "Illustration" else "Artist", it)
+                    }
+                    Button(
+                        onClick = { selected = null },
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp)
+                    ) { Text(if (de) "Schließen" else "Close") }
+                }
+            }
+        }
+    }
+}

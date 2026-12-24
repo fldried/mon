@@ -1,0 +1,160 @@
+# Pokédex (working title)
+
+An in-depth, reference-first Pokédex Android app built for Tofu, because the
+existing ones hide the interesting stuff behind dropdowns and paywalls.
+
+- **Package:** `com.tofu.pokedex`
+- **Stack:** Kotlin, Jetpack Compose, Material 3 (dark mode by default — and
+  currently dark only; no paywall anything, ever)
+- **Data:** [PokéAPI](https://pokeapi.co/api/v2) (no key) +
+  [Pokémon TCG API](https://pokemontcg.io) (no key, rate-limited) +
+  veekun's CSV for bulk German species names
+- **compileSdk / targetSdk:** 34 · **minSdk:** 26
+
+## Features (v1)
+
+### Home
+- Searchable list of all 1025 species (id, name, sprite/artwork).
+- Search matches English slug, localized name, or dex number.
+- General data loads on startup; responses are disk-cached for a week
+  (OkHttp cache, 100 MB) per PokéAPI fair-use guidance, so repeat launches
+  are fast and mostly offline-capable.
+
+### Settings (persisted via DataStore)
+- Language: **English / Deutsch** — names and Pokédex entries.
+- Sprite style: **official artwork / classic pixel sprites**.
+
+### Pokémon detail (loaded on open)
+- Header: artwork/sprite per setting, localized name, dex number, type
+  chips, height, weight, base experience, abilities incl. hidden.
+- Base stats with color-coded bars and total.
+- **All Pokédex flavor entries** for the selected language, one card per
+  game version, **swipe sideways** (HorizontalPager) with a page counter.
+  No dropdowns hiding entries.
+- **Evolution chain with methods**: trigger, min level, item, held item,
+  happiness/affection/beauty, time of day, known move/type, location,
+  trade species, party requirements, Attack vs Defense, gender, rain,
+  upside-down — rendered as readable text, localized EN/DE. Tapping a
+  stage navigates to that Pokémon.
+- **Trivia**: genus (localized), generation, egg groups, hatch cycles
+  (+ approx. steps), capture rate, base happiness, growth rate, gender
+  ratio, shape, color, habitat, legendary/mythical/baby/gender-difference/
+  form flags, and varieties.
+- **Change history**: past types and past abilities with generation labels
+  (PokéAPI `past_types` / `past_abilities`).
+- **Encounters grouped by game version**: location area, method, level
+  range, chance, and condition values (capped at 30 lines per version with
+  a "+N more" note).
+- **TCG cards**: all cards for the species (searched by English base name,
+  so forms still match), grid of small images with total count, tap for the
+  large image plus set/series, release date, number, rarity, and artist.
+  Shows up to 99 cards in v1; the header shows the true total.
+- Loading and error states with retry on both screens.
+
+## Building
+
+Requirements: **JDK 17** and the **Android SDK** (platform 34,
+build-tools 34.0.0). On this machine they live at:
+
+- JDK: `~/workspace/toolchain/jdk-17.0.21.1+2`
+- SDK: `~/workspace/android-sdk` (already referenced by `local.properties`;
+  edit that file if you move the project)
+
+```bash
+cd ~/workspace/pokedex-app
+export JAVA_HOME=~/workspace/toolchain/jdk-17.0.21.1+2
+export ANDROID_HOME=~/workspace/android-sdk
+./gradlew assembleDebug
+# APK: app/build/outputs/apk/debug/app-debug.apk
+```
+
+Install on a device with USB debugging: `adb install app-debug.apk`, or copy
+the APK to the phone and sideload it.
+
+### ⚠️ Build status on this machine (2026-12-24)
+
+The debug APK could **not** be built inside this sandbox, for an
+environment reason, not a code reason: the sandbox intercepts raw TCP
+connections ("Other TCP connections is turned off for this assistant"), and
+Gradle's client↔daemon handshake is a localhost TCP socket. The daemon
+starts, but its greeting is replaced by the sandbox's block message, so
+every Gradle invocation fails with
+`Could not receive a message from the daemon` /
+`Unexpected type tag 109`. The Kotlin compile daemon and AGP workers would
+hit the same wall.
+
+What *was* verified here:
+- JDK 17 (Temurin 17.0.21.1+2) and Android SDK platform 34 / build-tools
+  34.0.0 / platform-tools installed under `~/workspace` (SDK packages were
+  downloaded directly from dl.google.com because `sdkmanager` can't do the
+  authenticated proxy).
+- Gradle 8.7 distribution downloaded; wrapper jar + properties generated
+  from it (`gradlew` is a minimal launcher script — regenerate the stock
+  one anytime with `gradle wrapper --gradle-version 8.7`).
+- Every pinned plugin/dependency version checked reachable (HTTP 200):
+  AGP 8.5.2, Kotlin 2.0.20, Compose BOM 2024.09.00, Coil 2.7.0,
+  kotlinx-serialization 1.7.3, DataStore 1.1.1, Navigation 2.7.7, etc.
+- PokéAPI and the veekun CSV reachable; response shapes match the models.
+
+So: on any normal machine (or if TCP loopback is enabled here),
+`./gradlew assembleDebug` should just work. First build downloads
+dependencies from Google Maven / Maven Central.
+
+## Known limitations (v1)
+
+- Species list covers ids 1–1025; alternate forms (Mega, Alolan, …) appear
+  under "Varieties" in trivia but don't have their own detail pages yet.
+- German names in the *list* come from veekun's CSV; if that fetch fails,
+  the list falls back to English (detail pages always use PokéAPI names).
+- Historical **base stats** are not shown: PokéAPI doesn't carry them.
+  Needs a supplementary dataset (see next steps).
+- Ability names/descriptions, type names, move names etc. are shown in
+  English (prettified slugs); only species names, genus, and flavor entries
+  are localized so far.
+- Encounters capped at 30 lines per game version; TCG grid capped at 99
+  cards (totals are shown).
+- TCG API without a key is rate-limited (~1000 requests/day/IP); responses
+  are cached, and adding a free API key later is a one-line change.
+- No app icon yet (default Android icon), no release signing config.
+
+## Next-step ideas
+
+- Historical stats dataset (bundle per-generation base stats, e.g. from
+  veekun's CSVs) to complete the change-history timeline.
+- Moves per generation/version group, shown without dropdowns, with
+  learn methods and level-up levels.
+- Form/variety detail pages (Mega, regional forms) with their own stats,
+  types, and sprites.
+- Favorites + team builder with type-coverage analysis.
+- Ability descriptions (localized), type effectiveness chart per Pokémon.
+- Shiny sprite toggle; cry playback (PokéAPI `cries`).
+- Offline-first database (Room) seeded from the cache.
+- Proper launcher icon and a name that isn't just "Pokédex".
+
+## Project layout
+
+```
+app/src/main/java/com/tofu/pokedex/
+  MainActivity.kt          navigation host
+  data/Models.kt           PokéAPI + TCG response models
+  data/PokeRepository.kt   OkHttp + disk cache, all endpoints
+  ui/HomeScreen.kt         searchable species list
+  ui/DetailScreen.kt       stats, entries pager, evolution, trivia,
+                           history, encounters, TCG grid
+  ui/SettingsScreen.kt     language + sprite style toggles
+  ui/SettingsStore.kt      DataStore persistence
+  ui/Theme.kt              Material 3 dark theme, type colors
+```
+
+## Build the APK for free in the cloud (GitHub Actions)
+
+No PC needed — GitHub builds it for you:
+
+1. Create a free account at github.com if you don't have one.
+2. Create a new repository (public or private, either works; name it e.g. `pokedex`).
+3. Upload the contents of this project folder to the repository (on the repo page: "uploading an existing file"). Make sure the `.github` folder is included — it contains the build workflow. If the upload UI skips hidden folders, create the file `.github/workflows/build-apk.yml` manually in the repo and paste in the contents from this project.
+4. Go to the repository's **Actions** tab. The "Build APK" workflow runs automatically on upload (or tap "Run workflow" to start it manually).
+5. When it finishes (green check), open the run and download the **pokedex-debug-apk** artifact — it contains `app-debug.apk`.
+6. Open the APK on your Android phone and install it. You may need to allow "install unknown apps" for your browser/file manager once.
+
+Every time you push a change, a fresh APK is built automatically.
