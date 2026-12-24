@@ -10,7 +10,8 @@ import kotlinx.serialization.Serializable
  */
 
 @Serializable
-data class NamedResource(val name: String = "", val url: String = "") // name absent e.g. evolution_chain (url only) {
+// name is absent for url-only resources e.g. evolution_chain
+data class NamedResource(val name: String = "", val url: String = "") {
     /** Trailing numeric id of a PokéAPI resource URL, e.g. ".../pokemon/25/" -> 25. */
     val id: Int? get() = url.trimEnd('/').substringAfterLast('/').toIntOrNull()
 }
