@@ -226,7 +226,7 @@ private fun Header(data: DetailData, settings: AppSettings) {
         p.abilities.sortedBy { it.slot }.forEach { slot ->
             FactRow(
                 if (de) "Fähigkeit" else "Ability",
-                prettify(slot.ability.name) +
+                prettify(slot.ability?.name ?: "none") +
                     if (slot.isHidden) (if (de) " (versteckt)" else " (hidden)") else ""
             )
         }
@@ -667,7 +667,7 @@ private fun HistorySection(pokemon: PokemonDetail, de: Boolean) {
                 (if (de) "Fähigkeiten bis " else "Abilities until ") +
                     prettify(past.generation.name),
                 past.abilities.sortedBy { it.slot }.joinToString(", ") {
-                    prettify(it.ability.name) +
+                    prettify(it.ability?.name ?: "none") +
                         if (it.isHidden) (if (de) " (versteckt)" else " (hidden)") else ""
                 }
             )

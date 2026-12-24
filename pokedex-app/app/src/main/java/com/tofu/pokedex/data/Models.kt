@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
  */
 
 @Serializable
-data class NamedResource(val name: String, val url: String = "") {
+data class NamedResource(val name: String = "", val url: String = "") // name absent e.g. evolution_chain (url only) {
     /** Trailing numeric id of a PokéAPI resource URL, e.g. ".../pokemon/25/" -> 25. */
     val id: Int? get() = url.trimEnd('/').substringAfterLast('/').toIntOrNull()
 }
@@ -43,7 +43,7 @@ data class PokemonDetail(
 data class AbilitySlot(
     @SerialName("is_hidden") val isHidden: Boolean = false,
     val slot: Int = 0,
-    val ability: NamedResource
+    val ability: NamedResource? = null // null in past_abilities when a slot had no ability
 )
 
 @Serializable
