@@ -18,6 +18,10 @@ existing ones hide the interesting stuff behind dropdowns and paywalls.
 - Search matches English slug, localized name, or dex number.
 - Star toggle on every row; **All / Favorites** filter chips show
   favorites only (persisted via DataStore).
+- **List / Tiles view toggle** (icon chips next to the filters,
+  persisted via DataStore): tiles mode is an image-only grid — no names,
+  no dex numbers, just artwork/sprite tiles with a favorite star in the
+  corner. Search and All/Favorites filtering work in both modes.
 - Team icon in the top bar opens the team builder.
 - General data loads on startup; responses are disk-cached for a week
   (OkHttp cache, 100 MB) per PokéAPI fair-use guidance, so repeat launches

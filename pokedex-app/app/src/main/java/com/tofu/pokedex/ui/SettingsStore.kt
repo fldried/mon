@@ -10,6 +10,9 @@ import kotlinx.coroutines.flow.map
 
 enum class SpriteStyle { ARTWORK, PIXEL }
 
+/** Home screen layout: named list rows, or image-only tiles. */
+enum class HomeViewMode { LIST, TILES }
+
 data class AppSettings(
     val language: String = "en",               // "en" or "de"
     val spriteStyle: SpriteStyle = SpriteStyle.ARTWORK
@@ -22,6 +25,7 @@ class SettingsStore(private val context: Context) {
 
     private val languageKey = stringPreferencesKey("language")
     private val spriteKey = stringPreferencesKey("sprite_style")
+    private val homeViewModeKey = stringPreferencesKey("home_view_mode")
     private val favoritesKey = stringSetPreferencesKey("favorite_ids")
     private val teamKey = stringPreferencesKey("team_ids")
 
@@ -40,6 +44,17 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setSpriteStyle(style: SpriteStyle) {
         context.dataStore.edit { it[spriteKey] = style.name }
+    }
+
+    /** Home layout (list rows vs image-only tiles); defaults to list. */
+    val homeViewMode: Flow<HomeViewMode> = context.dataStore.data.map { prefs ->
+        runCatching {
+            HomeViewMode.valueOf(prefs[homeViewModeKey] ?: HomeViewMode.LIST.name)
+        }.getOrDefault(HomeViewMode.LIST)
+    }
+
+    suspend fun setHomeViewMode(mode: HomeViewMode) {
+        context.dataStore.edit { it[homeViewModeKey] = mode.name }
     }
 
     // --------------------------------------------------- favorites + team

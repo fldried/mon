@@ -19,6 +19,7 @@ import com.tofu.pokedex.data.PokeRepository
 import com.tofu.pokedex.ui.AppSettings
 import com.tofu.pokedex.ui.DetailScreen
 import com.tofu.pokedex.ui.HomeScreen
+import com.tofu.pokedex.ui.HomeViewMode
 import com.tofu.pokedex.ui.PokedexTheme
 import com.tofu.pokedex.ui.SettingsScreen
 import com.tofu.pokedex.ui.SettingsStore
@@ -39,6 +40,8 @@ class MainActivity : ComponentActivity() {
                 ) {
                     val settings by settingsStore.settings
                         .collectAsState(initial = AppSettings())
+                    val homeViewMode by settingsStore.homeViewMode
+                        .collectAsState(initial = HomeViewMode.LIST)
                     val favorites by settingsStore.favorites
                         .collectAsState(initial = emptySet())
                     val team by settingsStore.team
@@ -52,6 +55,10 @@ class MainActivity : ComponentActivity() {
                                 repository = repository,
                                 settings = settings,
                                 favorites = favorites,
+                                viewMode = homeViewMode,
+                                onViewModeChange = { mode ->
+                                    scope.launch { settingsStore.setHomeViewMode(mode) }
+                                },
                                 onToggleFavorite = { id ->
                                     scope.launch { settingsStore.toggleFavorite(id) }
                                 },

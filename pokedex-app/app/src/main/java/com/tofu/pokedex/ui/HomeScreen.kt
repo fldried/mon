@@ -1,22 +1,31 @@
 package com.tofu.pokedex.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -59,6 +69,8 @@ fun HomeScreen(
     repository: PokeRepository,
     settings: AppSettings,
     favorites: Set<Int>,
+    viewMode: HomeViewMode,
+    onViewModeChange: (HomeViewMode) -> Unit,
     onToggleFavorite: (Int) -> Unit,
     onPokemonClick: (Int) -> Unit,
     onTeamClick: () -> Unit,
@@ -137,6 +149,34 @@ fun HomeScreen(
                         )
                     }
                 )
+                Spacer(Modifier.weight(1f))
+                FilterChip(
+                    selected = viewMode == HomeViewMode.LIST,
+                    onClick = { onViewModeChange(HomeViewMode.LIST) },
+                    label = {
+                        Icon(
+                            Icons.Filled.ViewList,
+                            contentDescription =
+                                if (settings.language == "de") "Listenansicht"
+                                else "List view",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+                FilterChip(
+                    selected = viewMode == HomeViewMode.TILES,
+                    onClick = { onViewModeChange(HomeViewMode.TILES) },
+                    label = {
+                        Icon(
+                            Icons.Filled.GridView,
+                            contentDescription =
+                                if (settings.language == "de")
+                                    "Kachelansicht (nur Bilder, keine Namen)"
+                                else "Tiles view (images only, no names)",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
             }
 
             when (val s = state) {
@@ -184,6 +224,24 @@ fun HomeScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(24.dp)
                             )
+                        }
+                    } else if (viewMode == HomeViewMode.TILES) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 96.dp),
+                            contentPadding = PaddingValues(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(filtered, key = { it.id }) { entry ->
+                                PokemonTile(
+                                    entry = entry,
+                                    settings = settings,
+                                    isFavorite = entry.id in favorites,
+                                    onToggleFavorite = { onToggleFavorite(entry.id) },
+                                    onClick = { onPokemonClick(entry.id) }
+                                )
+                            }
                         }
                     } else {
                         LazyColumn(
@@ -258,6 +316,61 @@ private fun PokemonRow(
                 },
                 tint = if (isFavorite) Color(0xFFFFCA28)
                 else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/**
+ * Image-only tile for [HomeViewMode.TILES]: no name, no dex number —
+ * just the artwork/sprite, with the favorite star in the corner.
+ */
+@Composable
+private fun PokemonTile(
+    entry: PokemonListEntry,
+    settings: AppSettings,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    onClick: () -> Unit
+) {
+    val artwork = settings.spriteStyle == SpriteStyle.ARTWORK
+    Box(
+        Modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = onClick)
+    ) {
+        AsyncImage(
+            model = ImageRequest.Builder(LocalContext.current)
+                .data(spriteUrl(entry.id, artwork))
+                .crossfade(true)
+                .build(),
+            // Not shown visually; keeps the tile identifiable for
+            // screen readers even though names are hidden.
+            contentDescription = entry.displayName(settings.language),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(8.dp),
+            contentScale = ContentScale.Fit
+        )
+        IconButton(
+            onClick = onToggleFavorite,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .size(36.dp)
+        ) {
+            Icon(
+                if (isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                contentDescription = when {
+                    isFavorite && settings.language == "de" -> "Favorit entfernen"
+                    isFavorite -> "Remove favorite"
+                    settings.language == "de" -> "Als Favorit markieren"
+                    else -> "Mark as favorite"
+                },
+                tint = if (isFavorite) Color(0xFFFFCA28)
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
             )
         }
     }
