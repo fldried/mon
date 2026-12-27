@@ -49,7 +49,17 @@ existing ones hide the interesting stuff behind dropdowns and paywalls.
 ### Pokémon detail (loaded on open)
 - Header: artwork/sprite per setting, localized name, dex number, type
   chips, height, weight, base experience, abilities incl. hidden.
+- **Swipe left/right** anywhere on the page to go to the next/previous
+  dex number (clamped to 1–1025). The flavor-entry pager keeps its own
+  horizontal swipes and vertical scrolling is unaffected; swiping
+  replaces the current detail screen instead of stacking, so back
+  returns toward home.
 - Base stats with color-coded bars and total.
+- **All forms visible, including shinies**: every variety of the species
+  (default, Mega, regional, …) in a grid, each form showing its normal
+  **and** shiny image side by side — no toggle hiding one. Images follow
+  the artwork/sprite setting with cross-fallbacks; the section loads
+  independently so a failing form fetch never breaks the page.
 - **All Pokédex flavor entries** for the selected language, one card per
   game version, **swipe sideways** (HorizontalPager) with a page counter.
   No dropdowns hiding entries.
@@ -64,9 +74,12 @@ existing ones hide the interesting stuff behind dropdowns and paywalls.
   form flags, and varieties.
 - **Change history**: past types and past abilities with generation labels
   (PokéAPI `past_types` / `past_abilities`).
-- **Encounters grouped by game version**: location area, method, level
-  range, chance, and condition values (capped at 30 lines per version with
-  a "+N more" note).
+- **Encounters, collapsed by default**: the locations section starts
+  closed; tapping its header expands it, and each game is a clickable
+  button/chip — only the selected game's locations are shown (location
+  area, method, level range, chance, condition values; capped at 30
+  lines per game with a "+N more" note). Tap the game again to collapse
+  it, or another game to switch.
 - **TCG cards**: all cards for the species (searched by English base name,
   so forms still match), grid of small images with total count, tap for the
   large image plus set/series, release date, number, rarity, and artist.
@@ -124,8 +137,9 @@ dependencies from Google Maven / Maven Central.
 
 ## Known limitations (v1)
 
-- Species list covers ids 1–1025; alternate forms (Mega, Alolan, …) appear
-  under "Varieties" in trivia but don't have their own detail pages yet.
+- Species list covers ids 1–1025; alternate forms (Mega, Alolan, …) are
+  shown with normal + shiny images in the detail screen's Forms section
+  but don't have their own detail pages yet.
 - German names in the *list* come from veekun's CSV; if that fetch fails,
   the list falls back to English (detail pages always use PokéAPI names).
 - Historical **base stats** are not shown: PokéAPI doesn't carry them.
@@ -148,7 +162,7 @@ dependencies from Google Maven / Maven Central.
 - Form/variety detail pages (Mega, regional forms) with their own stats,
   types, and sprites.
 - Ability descriptions (localized), type effectiveness chart per Pokémon.
-- Shiny sprite toggle; cry playback (PokéAPI `cries`).
+- Cry playback (PokéAPI `cries`).
 - Offline-first database (Room) seeded from the cache.
 - Proper launcher icon and a name that isn't just "Pokédex".
 

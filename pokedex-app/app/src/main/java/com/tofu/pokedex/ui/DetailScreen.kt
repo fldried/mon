@@ -2,10 +2,13 @@ package com.tofu.pokedex.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -24,6 +27,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.Button
@@ -31,6 +36,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -48,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -63,9 +70,11 @@ import com.tofu.pokedex.data.PokemonDetail
 import com.tofu.pokedex.data.SpeciesDetail
 import com.tofu.pokedex.data.TcgCard
 import com.tofu.pokedex.data.TcgCardsResponse
+import com.tofu.pokedex.data.Variety
 import com.tofu.pokedex.data.prettify
 import com.tofu.pokedex.data.spriteUrl
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 
 private data class DetailData(
@@ -94,7 +103,8 @@ fun DetailScreen(
     onAddToTeam: () -> Unit,
     onRemoveFromTeam: () -> Unit,
     onBack: () -> Unit,
-    onPokemonClick: (Int) -> Unit
+    onPokemonClick: (Int) -> Unit,
+    onSwipeToPokemon: (Int) -> Unit
 ) {
     var state by remember(pokemonId) { mutableStateOf<DetailState>(DetailState.Loading) }
     var reloadKey by remember { mutableStateOf(0) }
@@ -166,6 +176,51 @@ fun DetailScreen(
             Modifier
                 .fillMaxSize()
                 .padding(padding)
+                // Swipe left/right anywhere on the page -> next/previous dex
+                // number. Children get first claim on gestures in the Main
+                // pass: the flavor-entry HorizontalPager consumes its own
+                // horizontal drags and the LazyColumn its vertical ones, so
+                // this detector only fires for page-level horizontal swipes
+                // that nothing else consumed.
+                .pointerInput(pokemonId) {
+                    val thresholdPx = 90.dp.toPx()
+                    var totalDrag = 0f
+                    var triggered = false
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            totalDrag = 0f
+                            triggered = false
+                        },
+                        onDragEnd = {
+                            totalDrag = 0f
+                            triggered = false
+                        },
+                        onDragCancel = {
+                            totalDrag = 0f
+                            triggered = false
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            totalDrag += dragAmount
+                            if (!triggered) {
+                                when {
+                                    // Swipe left -> next entry.
+                                    totalDrag <= -thresholdPx &&
+                                        pokemonId in 1..1024 -> {
+                                        triggered = true
+                                        onSwipeToPokemon(pokemonId + 1)
+                                    }
+                                    // Swipe right -> previous entry.
+                                    totalDrag >= thresholdPx &&
+                                        pokemonId in 2..1025 -> {
+                                        triggered = true
+                                        onSwipeToPokemon(pokemonId - 1)
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
         ) {
             when (val s = state) {
                 DetailState.Loading ->
@@ -181,6 +236,7 @@ fun DetailScreen(
                 }
                 is DetailState.Ready -> DetailContent(
                     data = s.data,
+                    repository = repository,
                     settings = settings,
                     inTeam = pokemonId in team,
                     teamFull = team.size >= SettingsStore.MAX_TEAM_SIZE,
@@ -196,6 +252,7 @@ fun DetailScreen(
 @Composable
 private fun DetailContent(
     data: DetailData,
+    repository: PokeRepository,
     settings: AppSettings,
     inTeam: Boolean,
     teamFull: Boolean,
@@ -220,6 +277,7 @@ private fun DetailContent(
             )
         }
         item { StatsSection(data.pokemon, de) }
+        item { FormsSection(data.species, repository, settings, de) }
         item { FlavorSection(data.species, settings.language, de) }
         data.evolution?.let { chain ->
             item { EvolutionSection(chain, settings, onPokemonClick, de) }
@@ -425,6 +483,258 @@ private fun statLabel(stat: String, de: Boolean): String = when (stat) {
     "special-defense" -> if (de) "Spez.-Verteidigung" else "Sp. Def"
     "speed" -> if (de) "Initiative" else "Speed"
     else -> prettify(stat)
+}
+
+// -------------------------------------------------------------------- forms
+
+/**
+ * All varieties/forms of the species, each with normal AND shiny image side
+ * by side — nothing behind a toggle. Loads independently of the rest of the
+ * screen: a slow or failing form fetch never blocks or breaks the detail
+ * page, and a form whose data fails still renders from constructed sprite
+ * URLs.
+ */
+@Composable
+private fun FormsSection(
+    species: SpeciesDetail,
+    repository: PokeRepository,
+    settings: AppSettings,
+    de: Boolean
+) {
+    // null = still loading; each pair is variety -> fetched data (or null).
+    var forms by remember(species.id) {
+        mutableStateOf<List<Pair<Variety, PokemonDetail?>>?>(null)
+    }
+    LaunchedEffect(species.id) {
+        forms = null
+        forms = runCatching {
+            coroutineScope {
+                species.varieties
+                    .sortedWith(
+                        compareByDescending<Variety> { it.isDefault }
+                            .thenBy { it.pokemon.id ?: Int.MAX_VALUE }
+                    )
+                    .map { variety ->
+                        async {
+                            variety to variety.pokemon.id?.let { id ->
+                                runCatching { repository.pokemon(id) }.getOrNull()
+                            }
+                        }
+                    }
+                    .awaitAll()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    Column {
+        SectionTitle(
+            (if (de) "Formen" else "Forms") + " (${species.varieties.size})"
+        )
+        val loaded = forms
+        when {
+            species.varieties.isEmpty() -> Text(
+                if (de) "Keine Formen verzeichnet." else "No forms recorded.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            loaded == null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (de) "Formen werden geladen …" else "Loading forms …",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            else -> loaded.chunked(2).forEach { rowForms ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowForms.forEach { (variety, detail) ->
+                        FormCard(
+                            species = species,
+                            variety = variety,
+                            detail = detail,
+                            settings = settings,
+                            de = de,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    repeat(2 - rowForms.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FormCard(
+    species: SpeciesDetail,
+    variety: Variety,
+    detail: PokemonDetail?,
+    settings: AppSettings,
+    de: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val artwork = settings.spriteStyle == SpriteStyle.ARTWORK
+    Card(modifier) {
+        Column(
+            Modifier.padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                formLabel(species, variety, de),
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleSmall
+            )
+            detail?.types?.let { types ->
+                Text(
+                    types.sortedBy { it.slot }
+                        .joinToString(" / ") { prettify(it.type.name) },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(
+                    Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    FormImage(
+                        urls = formImageUrls(detail, variety.pokemon.id, artwork, shiny = false),
+                        contentDescription = variety.pokemon.name,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                    )
+                    Text(
+                        "Normal",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Column(
+                    Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    FormImage(
+                        urls = formImageUrls(detail, variety.pokemon.id, artwork, shiny = true),
+                        contentDescription = variety.pokemon.name + " shiny",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                    )
+                    Text(
+                        "Shiny",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** "charizard-mega-x" -> "Mega X"; the default form keeps the species name. */
+private fun formLabel(species: SpeciesDetail, variety: Variety, de: Boolean): String {
+    if (variety.isDefault) {
+        return prettify(species.name) + if (de) " (Standard)" else " (Default)"
+    }
+    val suffix = variety.pokemon.name.removePrefix(species.name + "-")
+    return if (suffix.isBlank() || suffix == variety.pokemon.name) {
+        prettify(variety.pokemon.name)
+    } else {
+        prettify(suffix)
+    }
+}
+
+/**
+ * Image URL candidates for one form, best first: the style the user picked
+ * (official artwork or pixel sprite) from the fetched data, then the other
+ * style, then URLs constructed from the variety id following the
+ * PokeAPI/sprites repo layout. [FormImage] walks the list on load errors,
+ * since not every form has every image (shiny artwork especially).
+ */
+private fun formImageUrls(
+    detail: PokemonDetail?,
+    varietyId: Int?,
+    artwork: Boolean,
+    shiny: Boolean
+): List<String> {
+    val artworkUrl = if (shiny) {
+        detail?.sprites?.other?.officialArtwork?.frontShiny
+    } else {
+        detail?.sprites?.other?.officialArtwork?.frontDefault
+    }
+    val spriteUrlFromData = if (shiny) {
+        detail?.sprites?.frontShiny
+    } else {
+        detail?.sprites?.frontDefault
+    }
+    val urls = mutableListOf<String?>()
+    if (artwork) {
+        urls += artworkUrl
+        urls += spriteUrlFromData
+    } else {
+        urls += spriteUrlFromData
+        urls += artworkUrl
+    }
+    varietyId?.let { id ->
+        val shinyDir = if (shiny) "shiny/" else ""
+        val constructedArtwork =
+            "https://raw.githubusercontent.com/PokeAPI/sprites/master/" +
+                "sprites/pokemon/other/official-artwork/$shinyDir$id.png"
+        val constructedSprite =
+            "https://raw.githubusercontent.com/PokeAPI/sprites/master/" +
+                "sprites/pokemon/$shinyDir$id.png"
+        if (artwork) {
+            urls += constructedArtwork
+            urls += constructedSprite
+        } else {
+            urls += constructedSprite
+            urls += constructedArtwork
+        }
+    }
+    return urls.filterNotNull().distinct()
+}
+
+@Composable
+private fun FormImage(
+    urls: List<String>,
+    contentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    var index by remember(urls) { mutableStateOf(0) }
+    Box(
+        modifier.background(
+            MaterialTheme.colorScheme.surfaceVariant,
+            RoundedCornerShape(12.dp)
+        ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (index < urls.size) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(urls[index]).crossfade(true).build(),
+                contentDescription = contentDescription,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(4.dp),
+                contentScale = ContentScale.Fit,
+                onError = { index++ }
+            )
+        } else {
+            Text(
+                "—",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 }
 
 // ------------------------------------------------- flavor entries (no menus)
@@ -777,6 +1087,14 @@ private fun HistorySection(pokemon: PokemonDetail, de: Boolean) {
 
 // --------------------------------------------------------------- encounters
 
+/**
+ * Locations, collapsed by default (explicit user request — unlike the rest
+ * of the app, this section does NOT show everything at once). Tapping the
+ * header expands it; inside, each game is a clickable chip and only the
+ * selected game's locations are shown. Tap the game again to collapse it,
+ * or another game to switch.
+ */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun EncountersSection(encounters: List<Encounter>, de: Boolean) {
     // Group by game version: version -> lines of "location · method · Lv x–y · chance"
@@ -801,8 +1119,37 @@ private fun EncountersSection(encounters: List<Encounter>, de: Boolean) {
         }
         map
     }
+    var expanded by remember(encounters) { mutableStateOf(false) }
+    var selectedVersion by remember(encounters) { mutableStateOf<String?>(null) }
+
     Column {
-        SectionTitle(if (de) "Fundorte" else "Where to find it")
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                (if (de) "Fundorte" else "Where to find it") +
+                    " (${byVersion.size} " +
+                    (if (de) "Spiele" else "games") + ")",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                if (expanded) Icons.Filled.KeyboardArrowUp
+                else Icons.Filled.KeyboardArrowDown,
+                contentDescription = when {
+                    expanded && de -> "Fundorte einklappen"
+                    expanded -> "Collapse locations"
+                    de -> "Fundorte ausklappen"
+                    else -> "Expand locations"
+                }
+            )
+        }
+        if (!expanded) return@Column
         if (byVersion.isEmpty()) {
             Text(
                 if (de) "Keine wilden Begegnungen verzeichnet (Event/Entwicklung/Tausch?)."
@@ -811,15 +1158,34 @@ private fun EncountersSection(encounters: List<Encounter>, de: Boolean) {
             )
             return@Column
         }
-        byVersion.forEach { (version, lines) ->
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(top = 4.dp)
+        ) {
+            byVersion.keys.forEach { version ->
+                FilterChip(
+                    selected = selectedVersion == version,
+                    onClick = {
+                        selectedVersion =
+                            if (selectedVersion == version) null else version
+                    },
+                    label = { Text("Pokémon " + prettify(version)) }
+                )
+            }
+        }
+        val selected = selectedVersion
+        if (selected == null) {
             Text(
-                "Pokémon " + prettify(version),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.secondary,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+                if (de) "Tippe auf ein Spiel, um seine Fundorte zu sehen."
+                else "Tap a game to see its locations.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp)
             )
-            val distinct = lines.distinct()
+        } else {
+            val distinct = byVersion[selected].orEmpty().distinct()
+            Spacer(Modifier.height(8.dp))
             distinct.take(30).forEach { line ->
                 Text(line, style = MaterialTheme.typography.bodyMedium)
             }

@@ -94,6 +94,15 @@ class MainActivity : ComponentActivity() {
                                 onBack = { navController.popBackStack() },
                                 onPokemonClick = { nextId ->
                                     navController.navigate("detail/$nextId")
+                                },
+                                onSwipeToPokemon = { nextId ->
+                                    // Replace the current detail entry instead
+                                    // of stacking: back returns toward home,
+                                    // not through every swiped Pokémon.
+                                    navController.navigate("detail/$nextId") {
+                                        popUpTo("detail/{id}") { inclusive = true }
+                                        launchSingleTop = true
+                                    }
                                 }
                             )
                         }
