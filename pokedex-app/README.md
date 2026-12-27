@@ -47,8 +47,10 @@ existing ones hide the interesting stuff behind dropdowns and paywalls.
 - Sprite style: **official artwork / classic pixel sprites**.
 
 ### Pokémon detail (loaded on open)
-- Header: artwork/sprite per setting, localized name, dex number, type
-  chips, height, weight, base experience, abilities incl. hidden.
+- Header: artwork/sprite per setting, localized name (form pages add the
+  form suffix, e.g. "Glurak (Mega X)"), species dex number, type chips,
+  height, weight, abilities on one line with the hidden ability in
+  parentheses.
 - **Swipe left/right** anywhere on the page to go to the next/previous
   dex number (clamped to 1–1025). The flavor-entry pager keeps its own
   horizontal swipes and vertical scrolling is unaffected; swiping
@@ -59,7 +61,14 @@ existing ones hide the interesting stuff behind dropdowns and paywalls.
   (default, Mega, regional, …) in a grid, each form showing its normal
   **and** shiny image side by side — no toggle hiding one. Images follow
   the artwork/sprite setting with cross-fallbacks; the section loads
-  independently so a failing form fetch never breaks the page.
+  independently so a failing form fetch never breaks the page. Tapping a
+  form card opens that form's own detail page (route
+  `form/{pokemonId}/{speciesId}`) with its own stats, types, abilities,
+  height/weight, and moves; species-level sections (entries, evolution,
+  trivia, change history, TCG) stay species data, favorites toggle the
+  species, and the form itself can join the team. The current form's card
+  is highlighted, and swiping on a form page goes to the neighbouring
+  species.
 - **All Pokédex flavor entries** for the selected language, one card per
   game version, **swipe sideways** (HorizontalPager) with a page counter.
   No dropdowns hiding entries.
@@ -159,9 +168,9 @@ dependencies from Google Maven / Maven Central.
 
 ## Known limitations (v1)
 
-- Species list covers ids 1–1025; alternate forms (Mega, Alolan, …) are
-  shown with normal + shiny images in the detail screen's Forms section
-  but don't have their own detail pages yet.
+- Species list covers ids 1–1025; alternate forms (Mega, Alolan, …)
+  aren't in the list, but each has its own detail page reachable from the
+  species' Forms section (and from the team screen if added there).
 - German names in the *list* come from veekun's CSV; if that fetch fails,
   the list falls back to English (detail pages always use PokéAPI names).
 - Ability names/descriptions and type names are shown in English
@@ -180,8 +189,6 @@ dependencies from Google Maven / Maven Central.
 ## Next-step ideas
 
 - Per-version-group learnsets (split the merged generation pages by game).
-- Form/variety detail pages (Mega, regional forms) with their own stats,
-  types, and sprites.
 - Ability descriptions (localized), type effectiveness chart per Pokémon.
 - Cry playback (PokéAPI `cries`).
 - Offline-first database (Room) seeded from the cache.

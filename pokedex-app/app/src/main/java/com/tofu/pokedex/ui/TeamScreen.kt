@@ -74,7 +74,9 @@ fun TeamScreen(
     team: List<Int>,
     favorites: Set<Int>,
     onBack: () -> Unit,
-    onPokemonClick: (Int) -> Unit,
+    // (pokemonId, speciesId): team members can be forms (Mega etc.),
+    // whose species id differs from their pokemon id.
+    onPokemonClick: (pokemonId: Int, speciesId: Int) -> Unit,
     onAddToTeam: (Int) -> Unit,
     onRemoveFromTeam: (Int) -> Unit,
     onClearTeam: () -> Unit
@@ -162,7 +164,9 @@ fun TeamScreen(
                             detail = details[id],
                             settings = settings,
                             de = de,
-                            onClick = { onPokemonClick(id) },
+                            onClick = {
+                                onPokemonClick(id, details[id]?.species?.id ?: id)
+                            },
                             onRemove = { onRemoveFromTeam(id) }
                         )
                     }
@@ -229,7 +233,7 @@ fun TeamScreen(
                                     displayName(id),
                                     Modifier
                                         .weight(1f)
-                                        .clickable { onPokemonClick(id) },
+                                        .clickable { onPokemonClick(id, id) },
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 OutlinedButton(

@@ -1,5 +1,6 @@
 package com.tofu.pokedex.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -101,6 +103,11 @@ private sealed interface DetailState {
 @Composable
 fun DetailScreen(
     pokemonId: Int,
+    // Species id differs from pokemonId on form pages (Mega Charizard X is
+    // pokemon 10034 but species 6). Species-level data (entries, trivia,
+    // evolution, favorites) always keys off speciesId; the species endpoint
+    // must never be called with a variety id.
+    speciesId: Int = pokemonId,
     repository: PokeRepository,
     settings: AppSettings,
     isFavorite: Boolean,
@@ -110,17 +117,20 @@ fun DetailScreen(
     onRemoveFromTeam: () -> Unit,
     onBack: () -> Unit,
     onPokemonClick: (Int) -> Unit,
-    onSwipeToPokemon: (Int) -> Unit
+    onSwipeToPokemon: (Int) -> Unit,
+    onFormClick: (pokemonId: Int, speciesId: Int) -> Unit
 ) {
-    var state by remember(pokemonId) { mutableStateOf<DetailState>(DetailState.Loading) }
+    var state by remember(pokemonId, speciesId) {
+        mutableStateOf<DetailState>(DetailState.Loading)
+    }
     var reloadKey by remember { mutableStateOf(0) }
 
-    LaunchedEffect(pokemonId, reloadKey) {
+    LaunchedEffect(pokemonId, speciesId, reloadKey) {
         state = DetailState.Loading
         state = runCatching {
             coroutineScope {
                 val pokemon = async { repository.pokemon(pokemonId) }
-                val species = async { repository.species(pokemonId) }
+                val species = async { repository.species(speciesId) }
                 val encounters = async {
                     runCatching { repository.encounters(pokemonId) }.getOrDefault(emptyList())
                 }
@@ -147,9 +157,8 @@ fun DetailScreen(
                     Text(
                         when (val s = state) {
                             is DetailState.Ready ->
-                                s.data.species.localizedName(settings.language)
-                                    ?: prettify(s.data.species.name)
-                            else -> "#%04d".format(pokemonId)
+                                displayName(s.data, settings.language)
+                            else -> "#%04d".format(speciesId)
                         }
                     )
                 },
@@ -188,7 +197,7 @@ fun DetailScreen(
                 // horizontal drags and the LazyColumn its vertical ones, so
                 // this detector only fires for page-level horizontal swipes
                 // that nothing else consumed.
-                .pointerInput(pokemonId) {
+                .pointerInput(speciesId) {
                     val thresholdPx = 90.dp.toPx()
                     var totalDrag = 0f
                     var triggered = false
@@ -212,15 +221,15 @@ fun DetailScreen(
                                 when {
                                     // Swipe left -> next entry.
                                     totalDrag <= -thresholdPx &&
-                                        pokemonId in 1..1024 -> {
+                                        speciesId in 1..1024 -> {
                                         triggered = true
-                                        onSwipeToPokemon(pokemonId + 1)
+                                        onSwipeToPokemon(speciesId + 1)
                                     }
                                     // Swipe right -> previous entry.
                                     totalDrag >= thresholdPx &&
-                                        pokemonId in 2..1025 -> {
+                                        speciesId in 2..1025 -> {
                                         triggered = true
-                                        onSwipeToPokemon(pokemonId - 1)
+                                        onSwipeToPokemon(speciesId - 1)
                                     }
                                 }
                             }
@@ -248,7 +257,8 @@ fun DetailScreen(
                     teamFull = team.size >= SettingsStore.MAX_TEAM_SIZE,
                     onAddToTeam = onAddToTeam,
                     onRemoveFromTeam = onRemoveFromTeam,
-                    onPokemonClick = onPokemonClick
+                    onPokemonClick = onPokemonClick,
+                    onFormClick = onFormClick
                 )
             }
         }
@@ -264,7 +274,8 @@ private fun DetailContent(
     teamFull: Boolean,
     onAddToTeam: () -> Unit,
     onRemoveFromTeam: () -> Unit,
-    onPokemonClick: (Int) -> Unit
+    onPokemonClick: (Int) -> Unit,
+    onFormClick: (pokemonId: Int, speciesId: Int) -> Unit
 ) {
     val de = settings.language == "de"
     LazyColumn(
@@ -283,7 +294,7 @@ private fun DetailContent(
             )
         }
         item { StatsSection(data.pokemon, de) }
-        item { FormsSection(data.species, repository, settings, de) }
+        item { FormsSection(data, repository, settings, de, onFormClick) }
         item { FlavorSection(data.species, settings.language, de) }
         data.evolution?.let { chain ->
             item { EvolutionSection(chain, settings, onPokemonClick, de) }
@@ -342,6 +353,22 @@ private fun TeamButton(
 
 // ------------------------------------------------------------------- header
 
+/**
+ * "Charizard" on the species page, "Charizard (Mega X)" / "Glurak (Mega X)"
+ * on a form page: localized species name plus the form suffix derived from
+ * the variety slug. Default varieties whose slug carries a suffix
+ * (wormadam-plant, deoxys-normal, indeedee-male) get it too — descriptive.
+ */
+private fun displayName(data: DetailData, language: String): String {
+    val base = data.species.localizedName(language) ?: prettify(data.species.name)
+    val suffix = data.pokemon.name.removePrefix(data.species.name + "-")
+    return if (suffix.isBlank() || suffix == data.pokemon.name) {
+        base
+    } else {
+        "$base (${prettify(suffix)})"
+    }
+}
+
 @Composable
 private fun Header(data: DetailData, settings: AppSettings) {
     val p = data.pokemon
@@ -360,12 +387,12 @@ private fun Header(data: DetailData, settings: AppSettings) {
             contentScale = ContentScale.Fit
         )
         Text(
-            data.species.localizedName(settings.language) ?: prettify(data.species.name),
+            displayName(data, settings.language),
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold
         )
         Text(
-            "#%04d".format(p.id),
+            "#%04d".format(data.species.id),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(8.dp))
@@ -509,11 +536,13 @@ private fun statLabel(stat: String, de: Boolean): String = when (stat) {
  */
 @Composable
 private fun FormsSection(
-    species: SpeciesDetail,
+    data: DetailData,
     repository: PokeRepository,
     settings: AppSettings,
-    de: Boolean
+    de: Boolean,
+    onFormClick: (pokemonId: Int, speciesId: Int) -> Unit
 ) {
+    val species = data.species
     // null = still loading; each pair is variety -> fetched data (or null).
     var forms by remember(species.id) {
         mutableStateOf<List<Pair<Variety, PokemonDetail?>>?>(null)
@@ -571,6 +600,16 @@ private fun FormsSection(
                             detail = detail,
                             settings = settings,
                             de = de,
+                            isCurrent = variety.pokemon.id == data.pokemon.id,
+                            onClick = {
+                                variety.pokemon.id?.let { formId ->
+                                    // Tapping the form already on screen is a
+                                    // no-op instead of stacking the same page.
+                                    if (formId != data.pokemon.id) {
+                                        onFormClick(formId, species.id)
+                                    }
+                                }
+                            },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -581,6 +620,7 @@ private fun FormsSection(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FormCard(
     species: SpeciesDetail,
@@ -588,10 +628,27 @@ private fun FormCard(
     detail: PokemonDetail?,
     settings: AppSettings,
     de: Boolean,
+    isCurrent: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val artwork = settings.spriteStyle == SpriteStyle.ARTWORK
-    Card(modifier) {
+    Card(
+        onClick = onClick,
+        modifier = modifier,
+        colors = if (isCurrent) {
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer
+            )
+        } else {
+            CardDefaults.cardColors()
+        },
+        border = if (isCurrent) {
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            null
+        }
+    ) {
         Column(
             Modifier.padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
