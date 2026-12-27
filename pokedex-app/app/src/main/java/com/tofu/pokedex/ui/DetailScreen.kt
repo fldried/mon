@@ -283,7 +283,6 @@ private fun DetailContent(
             item { EvolutionSection(chain, settings, onPokemonClick, de) }
         }
         item { TriviaSection(data, settings.language, de) }
-        item { HistorySection(data.pokemon, de) }
         item { EncountersSection(data.encounters, de) }
         item { TcgSection(data.tcg, de) }
     }
@@ -369,14 +368,20 @@ private fun Header(data: DetailData, settings: AppSettings) {
         val de = settings.language == "de"
         FactRow(if (de) "Größe" else "Height", "%.1f m".format(p.height / 10.0))
         FactRow(if (de) "Gewicht" else "Weight", "%.1f kg".format(p.weight / 10.0))
-        p.baseExperience?.let {
-            FactRow(if (de) "Basis-Erfahrung" else "Base experience", it.toString())
-        }
-        p.abilities.sortedBy { it.slot }.forEach { slot ->
+        // Abilities on one line; the hidden ability goes in parentheses.
+        val normalAbilities = p.abilities.filter { !it.isHidden }
+            .sortedBy { it.slot }
+            .joinToString(", ") { prettify(it.ability?.name ?: "none") }
+        val hiddenAbilities = p.abilities.filter { it.isHidden }
+            .sortedBy { it.slot }
+            .joinToString(", ") { prettify(it.ability?.name ?: "none") }
+        if (normalAbilities.isNotEmpty() || hiddenAbilities.isNotEmpty()) {
             FactRow(
-                if (de) "Fähigkeit" else "Ability",
-                prettify(slot.ability?.name ?: "none") +
-                    if (slot.isHidden) (if (de) " (versteckt)" else " (hidden)") else ""
+                if (de) "Fähigkeiten" else "Abilities",
+                listOf(
+                    normalAbilities,
+                    if (hiddenAbilities.isNotEmpty()) "($hiddenAbilities)" else ""
+                ).filter { it.isNotEmpty() }.joinToString(" ")
             )
         }
     }
@@ -984,24 +989,6 @@ private fun TriviaSection(data: DetailData, language: String, de: Boolean) {
                 prettify(it.name.removePrefix("generation-").uppercase())
             )
         }
-        if (s.eggGroups.isNotEmpty()) {
-            FactRow(
-                if (de) "Ei-Gruppen" else "Egg groups",
-                s.eggGroups.joinToString(", ") { prettify(it.name) }
-            )
-        }
-        FactRow(
-            if (de) "Brutzyklen" else "Hatch cycles",
-            "${s.hatchCounter} (~${(s.hatchCounter + 1) * 256} " +
-                (if (de) "Schritte" else "steps") + ")"
-        )
-        FactRow(if (de) "Fangrate" else "Capture rate", s.captureRate.toString())
-        s.baseHappiness?.let {
-            FactRow(if (de) "Basis-Freundschaft" else "Base happiness", it.toString())
-        }
-        s.growthRate?.let {
-            FactRow(if (de) "Wachstumsrate" else "Growth rate", prettify(it.name))
-        }
         FactRow(
             if (de) "Geschlechterverhältnis" else "Gender ratio",
             when {
@@ -1014,74 +1001,9 @@ private fun TriviaSection(data: DetailData, language: String, de: Boolean) {
                 }
             }
         )
-        s.shape?.let { FactRow(if (de) "Form" else "Shape", prettify(it.name)) }
-        s.color?.let { FactRow(if (de) "Farbe" else "Color", prettify(it.name)) }
         s.habitat?.let {
             FactRow(if (de) "Lebensraum" else "Habitat", prettify(it.name))
         }
-        val flags = buildList {
-            if (s.isLegendary) add(if (de) "Legendär" else "Legendary")
-            if (s.isMythical) add(if (de) "Mysteriös" else "Mythical")
-            if (s.isBaby) add("Baby")
-            if (s.hasGenderDifferences) {
-                add(if (de) "Geschlechtsunterschiede" else "Gender differences")
-            }
-            if (s.formsSwitchable) {
-                add(if (de) "Formen wechselbar" else "Switchable forms")
-            }
-        }
-        if (flags.isNotEmpty()) {
-            FactRow(if (de) "Besonderheiten" else "Flags", flags.joinToString(", "))
-        }
-        if (s.varieties.size > 1) {
-            FactRow(
-                if (de) "Varianten" else "Varieties",
-                s.varieties.joinToString(", ") { prettify(it.pokemon.name) }
-            )
-        }
-    }
-}
-
-// ------------------------------------------------------------------ history
-
-@Composable
-private fun HistorySection(pokemon: PokemonDetail, de: Boolean) {
-    Column {
-        SectionTitle(if (de) "Änderungen über Generationen" else "Change history")
-        if (pokemon.pastTypes.isEmpty() && pokemon.pastAbilities.isEmpty()) {
-            Text(
-                if (de) "Keine Typ- oder Fähigkeitsänderungen bekannt."
-                else "No recorded type or ability changes.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        pokemon.pastTypes.forEach { past ->
-            FactRow(
-                (if (de) "Typ bis " else "Type until ") +
-                    prettify(past.generation.name),
-                past.types.sortedBy { it.slot }
-                    .joinToString(" / ") { prettify(it.type.name) }
-            )
-        }
-        pokemon.pastAbilities.forEach { past ->
-            FactRow(
-                (if (de) "Fähigkeiten bis " else "Abilities until ") +
-                    prettify(past.generation.name),
-                past.abilities.sortedBy { it.slot }.joinToString(", ") {
-                    prettify(it.ability?.name ?: "none") +
-                        if (it.isHidden) (if (de) " (versteckt)" else " (hidden)") else ""
-                }
-            )
-        }
-        Text(
-            if (de) "Historische Basiswerte folgen in einer späteren Version " +
-                "(PokéAPI führt sie nicht; Zusatzdatensatz nötig)."
-            else "Historical base stats are planned for a later version " +
-                "(PokéAPI doesn't carry them; needs a supplementary dataset).",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 6.dp)
-        )
     }
 }
 

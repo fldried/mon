@@ -68,12 +68,11 @@ existing ones hide the interesting stuff behind dropdowns and paywalls.
   trade species, party requirements, Attack vs Defense, gender, rain,
   upside-down — rendered as readable text, localized EN/DE. Tapping a
   stage navigates to that Pokémon.
-- **Trivia**: genus (localized), generation, egg groups, hatch cycles
-  (+ approx. steps), capture rate, base happiness, growth rate, gender
-  ratio, shape, color, habitat, legendary/mythical/baby/gender-difference/
-  form flags, and varieties.
-- **Change history**: past types and past abilities with generation labels
-  (PokéAPI `past_types` / `past_abilities`).
+- **Trivia**: genus (localized), generation, gender ratio, habitat.
+  (Egg groups, hatch cycles, capture rate, base happiness, growth rate,
+  shape, color, flags, and the varieties list were removed per user
+  request 2026-12-27; change history likewise removed until historical
+  stats are implemented properly.)
 - **Encounters, collapsed by default**: the locations section starts
   closed; tapping its header expands it, and each game is a clickable
   button/chip — only the selected game's locations are shown (location
@@ -176,7 +175,7 @@ app/src/main/java/com/tofu/pokedex/
   data/TypeChart.kt        type-effectiveness chart + localized type names
   ui/HomeScreen.kt         searchable species list
   ui/DetailScreen.kt       stats, entries pager, evolution, trivia,
-                           history, encounters, TCG grid
+                           encounters, TCG grid
   ui/SettingsScreen.kt     language + sprite style toggles
   ui/TeamScreen.kt         team slots, favorites quick-add, coverage analysis
   ui/SettingsStore.kt      DataStore persistence (settings, favorites, team)
