@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -29,7 +31,7 @@ android {
                 val decoded = layout.buildDirectory.file("debug.keystore").get().asFile
                 decoded.parentFile.mkdirs()
                 decoded.writeBytes(
-                    java.util.Base64.getMimeDecoder()
+                    Base64.getMimeDecoder()
                         .decode(encoded.readText())
                 )
                 storeFile = decoded
