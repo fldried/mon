@@ -70,6 +70,7 @@ import com.tofu.pokedex.data.PokemonDetail
 import com.tofu.pokedex.data.SpeciesDetail
 import com.tofu.pokedex.data.TcgCard
 import com.tofu.pokedex.data.TcgCardsResponse
+import com.tofu.pokedex.data.TriviaResult
 import com.tofu.pokedex.data.Variety
 import com.tofu.pokedex.data.prettify
 import com.tofu.pokedex.data.spriteUrl
@@ -282,7 +283,7 @@ private fun DetailContent(
         data.evolution?.let { chain ->
             item { EvolutionSection(chain, settings, onPokemonClick, de) }
         }
-        item { TriviaSection(data, settings.language, de) }
+        item { TriviaSection(data, repository, settings.language, de) }
         item { EncountersSection(data.encounters, de) }
         item { TcgSection(data.tcg, de) }
     }
@@ -975,9 +976,30 @@ private fun EvolutionSection(
 
 // ------------------------------------------------------------------- trivia
 
+/**
+ * Basic facts plus real trivia (fun facts). The fun facts load
+ * independently, like FormsSection: German from bisafans.de, English from
+ * Bulbapedia (see data/Trivia.kt). A failed or empty fetch only hides the
+ * bullet list, never the rest of the page.
+ */
 @Composable
-private fun TriviaSection(data: DetailData, language: String, de: Boolean) {
+private fun TriviaSection(
+    data: DetailData,
+    repository: PokeRepository,
+    language: String,
+    de: Boolean
+) {
     val s = data.species
+    // null = still loading; empty items = nothing found / load failed.
+    var trivia by remember(s.id, language) {
+        mutableStateOf<TriviaResult?>(null)
+    }
+    LaunchedEffect(s.id, language) {
+        trivia = null
+        val englishName = s.localizedName("en") ?: prettify(s.name)
+        trivia = runCatching { repository.trivia(s.id, englishName, language) }
+            .getOrNull()
+    }
     Column {
         SectionTitle(if (de) "Wissenswertes" else "Trivia")
         s.genus(language)?.let {
@@ -1003,6 +1025,41 @@ private fun TriviaSection(data: DetailData, language: String, de: Boolean) {
         )
         s.habitat?.let {
             FactRow(if (de) "Lebensraum" else "Habitat", prettify(it.name))
+        }
+        // Fun facts, loaded independently (see above).
+        val loadedTrivia = trivia
+        when {
+            loadedTrivia == null -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 12.dp)
+            ) {
+                CircularProgressIndicator(Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (de) "Trivia wird geladen …" else "Loading trivia …",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            loadedTrivia.items.isEmpty() -> Text(
+                if (de) "Keine Trivia gefunden." else "No trivia found.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+            else -> {
+                Spacer(Modifier.height(12.dp))
+                loadedTrivia.items.forEach { fact ->
+                    Row(Modifier.padding(bottom = 6.dp)) {
+                        Text("•")
+                        Spacer(Modifier.width(8.dp))
+                        Text(fact, Modifier.weight(1f))
+                    }
+                }
+                Text(
+                    (if (de) "Quelle: " else "Source: ") + loadedTrivia.source,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

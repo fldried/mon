@@ -4,6 +4,9 @@ import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Cache
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -38,7 +41,14 @@ class PokeRepository(context: Context) {
         .build()
 
     private suspend fun get(url: String): String = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url(url).build()
+        // Browser-like UA: bisafans.de (trivia) may reject OkHttp's default.
+        val request = Request.Builder().url(url)
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+            )
+            .build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 throw IllegalStateException("HTTP ${response.code} for $url")
@@ -105,6 +115,54 @@ class PokeRepository(context: Context) {
      * (Mega, Alolan, ...) still find the species' cards. Capped at one page
      * of 250 in v1; [TcgCardsResponse.totalCount] says how many exist.
      */
+    // ---------------------------------------------------------------- trivia
+
+    /**
+     * Fun facts for a species. German comes from bisafans.de, English from
+     * Bulbapedia; if the German page yields nothing, English is the
+     * fallback. Returns an empty item list (never throws) when no source
+     * has trivia, so the UI can hide the list gracefully.
+     */
+    suspend fun trivia(id: Int, englishName: String, language: String): TriviaResult {
+        if (language == "de") {
+            val german = runCatching { bisafansTrivia(id) }.getOrDefault(emptyList())
+            if (german.isNotEmpty()) return TriviaResult(german, "Bisafans")
+        }
+        val english = runCatching { bulbapediaTrivia(englishName) }
+            .getOrDefault(emptyList())
+        return TriviaResult(english, "Bulbapedia")
+    }
+
+    private suspend fun bisafansTrivia(id: Int): List<String> {
+        val padded = id.toString().padStart(3, '0') // 1 -> 001, 1000 stays 1000
+        return parseBisafansTrivia(get("https://www.bisafans.de/pokedex/$padded.php"))
+    }
+
+    private suspend fun bulbapediaTrivia(englishName: String): List<String> {
+        // e.g. "Mr. Mime" -> Mr._Mime_(Pokémon); ♀/♂ and é survive encoding.
+        val page = URLEncoder.encode(
+            "${englishName.replace(' ', '_')}_(Pokémon)", "UTF-8"
+        )
+        val api = "https://bulbapedia.bulbagarden.net/w/api.php" +
+            "?action=parse&page=$page&format=json"
+        val sectionsJson = json.parseToJsonElement(get("$api&prop=sections"))
+        val sections = ((sectionsJson as? JsonObject)?.get("parse") as? JsonObject)
+            ?.get("sections") as? JsonArray ?: return emptyList()
+        val triviaIndex = sections
+            .mapNotNull { it as? JsonObject }
+            .firstOrNull { it["line"]?.jsonPrimitive?.content == "Trivia" }
+            ?.get("index")?.jsonPrimitive?.content
+            ?: return emptyList()
+        val wikitextJson = json.parseToJsonElement(
+            get("$api&prop=wikitext&section=$triviaIndex")
+        )
+        val wikitext = (((wikitextJson as? JsonObject)?.get("parse") as? JsonObject)
+            ?.get("wikitext") as? JsonObject)
+            ?.get("*")?.jsonPrimitive?.content
+            ?: return emptyList()
+        return parseBulbapediaTrivia(wikitext)
+    }
+
     suspend fun tcgCards(englishName: String): TcgCardsResponse {
         val query = URLEncoder.encode("name:\"$englishName\"", "UTF-8")
         return getJson(

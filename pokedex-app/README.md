@@ -68,7 +68,11 @@ existing ones hide the interesting stuff behind dropdowns and paywalls.
   trade species, party requirements, Attack vs Defense, gender, rain,
   upside-down — rendered as readable text, localized EN/DE. Tapping a
   stage navigates to that Pokémon.
-- **Trivia**: genus (localized), generation, gender ratio, habitat.
+- **Trivia**: genus (localized), generation, gender ratio, habitat, plus
+  real fun facts as a bullet list — German from the Trivia section of
+  bisafans.de's Pokédex page, English from Bulbapedia's Trivia section
+  (MediaWiki API wikitext, cleaned to plain text; German falls back to
+  English). Loads independently; a failed fetch only hides the bullets.
   (Egg groups, hatch cycles, capture rate, base happiness, growth rate,
   shape, color, flags, and the varieties list were removed per user
   request 2026-12-27; change history likewise removed until historical
