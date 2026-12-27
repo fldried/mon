@@ -68,6 +68,7 @@ import com.tofu.pokedex.data.EvolutionDetail
 import com.tofu.pokedex.data.PokeRepository
 import com.tofu.pokedex.data.PokemonDetail
 import com.tofu.pokedex.data.SpeciesDetail
+import com.tofu.pokedex.data.StatEra
 import com.tofu.pokedex.data.TcgCard
 import com.tofu.pokedex.data.TcgCardsResponse
 import com.tofu.pokedex.data.TriviaResult
@@ -284,6 +285,7 @@ private fun DetailContent(
             item { EvolutionSection(chain, settings, onPokemonClick, de) }
         }
         item { TriviaSection(data, repository, settings.language, de) }
+        item { HistorySection(data, repository, de) }
         item { EncountersSection(data.encounters, de) }
         item { TcgSection(data.tcg, de) }
     }
@@ -1062,6 +1064,210 @@ private fun TriviaSection(
             }
         }
     }
+}
+
+// ------------------------------------------------------------------ history
+
+/**
+ * Change history, implemented properly: base-stat eras from Bulbapedia's
+ * "Base stats" section (data/History.kt), type/ability history from
+ * PokéAPI's past_types / past_abilities ("until generation X" semantics).
+ * Loads independently like TriviaSection; if the Bulbapedia fetch fails
+ * and there is no past type/ability data either, the section hides
+ * itself instead of showing an empty shell.
+ */
+@Composable
+private fun HistorySection(
+    data: DetailData,
+    repository: PokeRepository,
+    de: Boolean
+) {
+    val s = data.species
+    val pokemon = data.pokemon
+    val hasPastData = pokemon.pastTypes.isNotEmpty() ||
+        pokemon.pastAbilities.isNotEmpty()
+    // eras == null + loadFinished == fetch failed (repository returns
+    // null instead of throwing); a successful fetch yields >= 1 era.
+    var eras by remember(s.id) { mutableStateOf<List<StatEra>?>(null) }
+    var loadFinished by remember(s.id) { mutableStateOf(false) }
+    LaunchedEffect(s.id) {
+        eras = null
+        loadFinished = false
+        val englishName = s.localizedName("en") ?: prettify(s.name)
+        eras = runCatching { repository.statHistory(englishName) }.getOrNull()
+        loadFinished = true
+    }
+    if (loadFinished && eras == null && !hasPastData) return
+    Column {
+        SectionTitle(
+            if (de) "Änderungen über Generationen" else "Change history"
+        )
+        val loadedEras = eras
+        when {
+            !loadFinished -> Row(
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularProgressIndicator(Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (de) "Verlauf wird geladen …" else "Loading history …",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            loadedEras == null -> Text(
+                if (de) "Basiswert-Verlauf konnte nicht geladen werden."
+                else "Couldn't load base stat history.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            loadedEras.size <= 1 -> {
+                Text(
+                    if (de) "Basiswerte seit Einführung unverändert."
+                    else "Base stats unchanged since introduction."
+                )
+                loadedEras.firstOrNull()?.special?.let { special ->
+                    Text(
+                        (if (de) "Spezial (Gen. I): " else "Special (Gen I): ") +
+                            special,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            else -> loadedEras.forEachIndexed { index, era ->
+                if (index > 0) Spacer(Modifier.height(10.dp))
+                Text(
+                    eraLabel(era.label, de, multiEra = true),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(eraStatLine(era, de))
+                era.special?.let { special ->
+                    Text(
+                        (if (de) "Spezial (Gen. I): " else "Special (Gen I): ") +
+                            special,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (index > 0) {
+                    val changes = eraChanges(loadedEras[index - 1], era, de)
+                    if (changes.isNotEmpty()) {
+                        Text(
+                            changes,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+        }
+        // Type history (PokéAPI: what the type was UNTIL that generation).
+        pokemon.pastTypes.forEach { past ->
+            Spacer(Modifier.height(6.dp))
+            FactRow(
+                (if (de) "Typ bis Generation " else "Type until Generation ") +
+                    generationNumeral(past.generation.name),
+                past.types.sortedBy { it.slot }
+                    .joinToString(" / ") { prettify(it.type.name) }
+            )
+        }
+        // Ability history, hidden ability in parentheses like the header.
+        pokemon.pastAbilities.forEach { past ->
+            Spacer(Modifier.height(6.dp))
+            val normal = past.abilities.filter { !it.isHidden }
+                .sortedBy { it.slot }
+                .joinToString(", ") { prettify(it.ability?.name ?: "none") }
+            val hidden = past.abilities.filter { it.isHidden }
+                .sortedBy { it.slot }
+                .joinToString(", ") { prettify(it.ability?.name ?: "none") }
+            FactRow(
+                (if (de) "Fähigkeiten bis Generation "
+                else "Abilities until Generation ") +
+                    generationNumeral(past.generation.name),
+                listOf(
+                    normal,
+                    if (hidden.isNotEmpty()) "($hidden)" else ""
+                ).filter { it.isNotEmpty() }.joinToString(" ")
+                    .ifEmpty { "—" }
+            )
+        }
+        if (loadFinished) {
+            Text(
+                if (de) "Quelle: Bulbapedia, PokéAPI"
+                else "Source: Bulbapedia, PokéAPI",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+        }
+    }
+}
+
+/** "generation-v" -> "V". */
+private fun generationNumeral(slug: String): String =
+    slug.removePrefix("generation-").uppercase()
+
+/** Bulbapedia era heading, lightly translated for German. */
+private fun eraLabel(label: String, de: Boolean, multiEra: Boolean): String {
+    if (label.isBlank()) {
+        return when {
+            multiEra && de -> "Frühere Generationen"
+            multiEra -> "Earlier generations"
+            de -> "Aktuell"
+            else -> "Current"
+        }
+    }
+    if (!de) return label
+    return label
+        .replace("Generations", "Generationen")
+        .replace("onward", "und später")
+        .replace(Regex("""\band\b"""), "und")
+        .replace("-", "–")
+}
+
+/** Compact one-line stat row for an era, with total. */
+private fun eraStatLine(era: StatEra, de: Boolean): String {
+    val labels = if (de) {
+        listOf("KP", "Ang", "Ver", "SpA", "SpV", "Init")
+    } else {
+        listOf("HP", "Atk", "Def", "SpA", "SpD", "Spe")
+    }
+    val values = listOf(
+        era.hp, era.attack, era.defense, era.spAtk, era.spDef, era.speed
+    )
+    val stats = labels.zip(values).joinToString(" · ") { (label, value) ->
+        "$label $value"
+    }
+    return stats + " · " + (if (de) "Gesamt " else "Total ") + era.total
+}
+
+/** "Sp. Atk 80 → 90, Total 385 → 395" for stats that changed vs. prev era. */
+private fun eraChanges(prev: StatEra, era: StatEra, de: Boolean): String {
+    val fields = listOf(
+        Triple("hp", prev.hp, era.hp),
+        Triple("attack", prev.attack, era.attack),
+        Triple("defense", prev.defense, era.defense),
+        Triple("special-attack", prev.spAtk, era.spAtk),
+        Triple("special-defense", prev.spDef, era.spDef),
+        Triple("speed", prev.speed, era.speed)
+    )
+    val changes = fields
+        .filter { it.second != it.third }
+        .map { "${statLabel(it.first, de)} ${it.second} → ${it.third}" }
+        .toMutableList()
+    val prevTypes = prev.types.map { it.lowercase() }
+    val eraTypes = era.types.map { it.lowercase() }
+    if (prevTypes != eraTypes && prevTypes.isNotEmpty() && eraTypes.isNotEmpty()) {
+        changes += (if (de) "Typ " else "Type ") +
+            prev.types.joinToString("/") { prettify(it) } + " → " +
+            era.types.joinToString("/") { prettify(it) }
+    }
+    if (prev.total != era.total) {
+        changes += (if (de) "Gesamt " else "Total ") +
+            "${prev.total} → ${era.total}"
+    }
+    return changes.joinToString(", ")
 }
 
 // --------------------------------------------------------------- encounters

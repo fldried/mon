@@ -75,8 +75,17 @@ existing ones hide the interesting stuff behind dropdowns and paywalls.
   English). Loads independently; a failed fetch only hides the bullets.
   (Egg groups, hatch cycles, capture rate, base happiness, growth rate,
   shape, color, flags, and the varieties list were removed per user
-  request 2026-12-27; change history likewise removed until historical
-  stats are implemented properly.)
+  request 2026-12-27.)
+- **Change history**: base-stat eras for the default form from
+  Bulbapedia's "Base stats" section (era subsections like "Generations
+  I-V" / "Generation VI onward", parsed from the {{Stats}} templates;
+  Mega/Gigantamax/regional form subsections ignored), with a
+  "Sp. Atk 80 → 90"-style summary of what changed per era and the Gen I
+  Special stat where listed. Species whose stats never changed get one
+  "unchanged since introduction" line. Type and ability history come
+  from PokéAPI's `past_types` / `past_abilities`. Loads independently;
+  hides itself if Bulbapedia is unreachable and there is no past
+  type/ability data.
 - **Encounters, collapsed by default**: the locations section starts
   closed; tapping its header expands it, and each game is a clickable
   button/chip — only the selected game's locations are shown (location
@@ -177,9 +186,11 @@ app/src/main/java/com/tofu/pokedex/
   data/Models.kt           PokéAPI + TCG response models
   data/PokeRepository.kt   OkHttp + disk cache, all endpoints
   data/TypeChart.kt        type-effectiveness chart + localized type names
+  data/Trivia.kt           Bisafans/Bulbapedia fun-fact parsing
+  data/History.kt          Bulbapedia base-stat era parsing
   ui/HomeScreen.kt         searchable species list
   ui/DetailScreen.kt       stats, entries pager, evolution, trivia,
-                           encounters, TCG grid
+                           change history, encounters, TCG grid
   ui/SettingsScreen.kt     language + sprite style toggles
   ui/TeamScreen.kt         team slots, favorites quick-add, coverage analysis
   ui/SettingsStore.kt      DataStore persistence (settings, favorites, team)

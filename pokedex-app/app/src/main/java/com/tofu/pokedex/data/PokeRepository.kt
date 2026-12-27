@@ -138,7 +138,34 @@ class PokeRepository(context: Context) {
         return parseBisafansTrivia(get("https://www.bisafans.de/pokedex/$padded.php"))
     }
 
-    private suspend fun bulbapediaTrivia(englishName: String): List<String> {
+    private suspend fun bulbapediaTrivia(englishName: String): List<String> =
+        bulbapediaSectionWikitext(englishName, "Trivia")
+            ?.let { parseBulbapediaTrivia(it) }
+            ?: emptyList()
+
+    // --------------------------------------------------------------- history
+
+    /**
+     * Base-stat eras for the default form, from Bulbapedia's "Base stats"
+     * section (see data/History.kt). Null means the fetch/parse failed —
+     * distinct from a successful fetch, so the UI only claims "unchanged"
+     * when it actually saw the data. Never throws.
+     */
+    suspend fun statHistory(englishName: String): List<StatEra>? =
+        runCatching {
+            bulbapediaSectionWikitext(englishName, "Base stats")
+                ?.let { parseBulbapediaStatHistory(it) }
+                ?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+
+    /**
+     * Wikitext of one named section of the species' Bulbapedia article,
+     * via the MediaWiki API; null when the article/section is missing.
+     */
+    private suspend fun bulbapediaSectionWikitext(
+        englishName: String,
+        sectionLine: String
+    ): String? {
         // e.g. "Mr. Mime" -> Mr._Mime_(Pokémon); ♀/♂ and é survive encoding.
         val page = URLEncoder.encode(
             "${englishName.replace(' ', '_')}_(Pokémon)", "UTF-8"
@@ -147,20 +174,18 @@ class PokeRepository(context: Context) {
             "?action=parse&page=$page&format=json"
         val sectionsJson = json.parseToJsonElement(get("$api&prop=sections"))
         val sections = ((sectionsJson as? JsonObject)?.get("parse") as? JsonObject)
-            ?.get("sections") as? JsonArray ?: return emptyList()
-        val triviaIndex = sections
+            ?.get("sections") as? JsonArray ?: return null
+        val sectionIndex = sections
             .mapNotNull { it as? JsonObject }
-            .firstOrNull { it["line"]?.jsonPrimitive?.content == "Trivia" }
+            .firstOrNull { it["line"]?.jsonPrimitive?.content == sectionLine }
             ?.get("index")?.jsonPrimitive?.content
-            ?: return emptyList()
+            ?: return null
         val wikitextJson = json.parseToJsonElement(
-            get("$api&prop=wikitext&section=$triviaIndex")
+            get("$api&prop=wikitext&section=$sectionIndex")
         )
-        val wikitext = (((wikitextJson as? JsonObject)?.get("parse") as? JsonObject)
+        return (((wikitextJson as? JsonObject)?.get("parse") as? JsonObject)
             ?.get("wikitext") as? JsonObject)
             ?.get("*")?.jsonPrimitive?.content
-            ?: return emptyList()
-        return parseBulbapediaTrivia(wikitext)
     }
 
     suspend fun tcgCards(englishName: String): TcgCardsResponse {
