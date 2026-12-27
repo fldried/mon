@@ -17,6 +17,29 @@ android {
         versionName = "0.1.0"
     }
 
+    // Fixed debug signing key (debug.keystore.base64 in project root).
+    // Without this, every CI runner generates a fresh debug key, each APK
+    // has a different signature, and Android refuses to install updates
+    // over the previous build. Debug-only key, standard android/android
+    // passwords — not for release/Play Store use.
+    signingConfigs {
+        getByName("debug") {
+            val encoded = rootProject.file("debug.keystore.base64")
+            if (encoded.exists()) {
+                val decoded = layout.buildDirectory.file("debug.keystore").get().asFile
+                decoded.parentFile.mkdirs()
+                decoded.writeBytes(
+                    java.util.Base64.getMimeDecoder()
+                        .decode(encoded.readText())
+                )
+                storeFile = decoded
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
