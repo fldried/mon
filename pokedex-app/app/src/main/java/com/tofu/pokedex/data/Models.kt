@@ -38,7 +38,15 @@ data class PokemonDetail(
     val sprites: Sprites = Sprites(),
     @SerialName("past_types") val pastTypes: List<PastTypes> = emptyList(),
     @SerialName("past_abilities") val pastAbilities: List<PastAbilities> = emptyList(),
-    val moves: List<PokemonMove> = emptyList()
+    val moves: List<PokemonMove> = emptyList(),
+    val cries: Cries? = null
+)
+
+/** PokéAPI cry audio URLs (ogg). Either may be missing for newer forms. */
+@Serializable
+data class Cries(
+    val latest: String? = null,
+    val legacy: String? = null
 )
 
 @Serializable
@@ -119,6 +127,87 @@ data class MoveDetail(
     fun localizedName(language: String): String? =
         names.firstOrNull { it.language.name == language }?.name
 }
+
+// --------------------------------------------------------------- Abilities ---
+
+/** PokéAPI /ability/{id} — fetched lazily when an ability is tapped. */
+@Serializable
+data class AbilityDetail(
+    val id: Int = 0,
+    val name: String = "",
+    val names: List<LocalizedName> = emptyList(),
+    @SerialName("flavor_text_entries")
+    val flavorTextEntries: List<AbilityFlavorEntry> = emptyList(),
+    @SerialName("effect_entries")
+    val effectEntries: List<AbilityEffectEntry> = emptyList()
+) {
+    fun localizedName(language: String): String? =
+        names.firstOrNull { it.language.name == language }?.name
+
+    /**
+     * Best description for [language]: newest flavor text in that language,
+     * then its short effect, then the same in English. Flavor entries are
+     * not ordered by recency, so "newest" = highest version-group id.
+     */
+    fun description(language: String): String? {
+        fun flavor(lang: String): String? = flavorTextEntries
+            .filter { it.language.name == lang }
+            .maxByOrNull { it.versionGroup.id ?: 0 }
+            ?.flavorText?.replace(Regex("\\s+"), " ")?.trim()
+        fun shortEffect(lang: String): String? = effectEntries
+            .firstOrNull { it.language.name == lang }
+            ?.shortEffect?.replace(Regex("\\s+"), " ")?.trim()
+        return flavor(language) ?: shortEffect(language)
+            ?: flavor("en") ?: shortEffect("en")
+    }
+}
+
+@Serializable
+data class AbilityFlavorEntry(
+    @SerialName("flavor_text") val flavorText: String = "",
+    val language: NamedResource,
+    @SerialName("version_group") val versionGroup: NamedResource
+)
+
+@Serializable
+data class AbilityEffectEntry(
+    val effect: String = "",
+    @SerialName("short_effect") val shortEffect: String = "",
+    val language: NamedResource
+)
+
+// ---------------------------------------------------------------- Filters ---
+
+/** PokéAPI /type/{name} — pokemon list includes form ids >= 10000. */
+@Serializable
+data class TypePokemonResponse(
+    val pokemon: List<TypePokemonSlot> = emptyList()
+)
+
+@Serializable
+data class TypePokemonSlot(
+    val slot: Int = 0,
+    val pokemon: NamedResource
+)
+
+/** PokéAPI /generation/{n} — species ids directly. */
+@Serializable
+data class GenerationResponse(
+    @SerialName("pokemon_species") val pokemonSpecies: List<NamedResource> = emptyList()
+)
+
+/** PokéAPI /ability/{slug} — pokemon list includes hidden-ability holders. */
+@Serializable
+data class AbilityPokemonResponse(
+    val pokemon: List<AbilityPokemonSlot> = emptyList()
+)
+
+@Serializable
+data class AbilityPokemonSlot(
+    @SerialName("is_hidden") val isHidden: Boolean = false,
+    val slot: Int = 0,
+    val pokemon: NamedResource
+)
 
 // ---------------------------------------------------------------- Species ---
 

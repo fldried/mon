@@ -114,6 +114,51 @@ class PokeRepository(context: Context) {
     suspend fun move(id: Int): MoveDetail =
         getJson("https://pokeapi.co/api/v2/move/$id")
 
+    /** Ability details (localized names + flavor/effect text), disk-cached. */
+    suspend fun ability(id: Int): AbilityDetail =
+        getJson("https://pokeapi.co/api/v2/ability/$id")
+
+    // --------------------------------------------------------------- filters
+
+    /**
+     * Species ids (<= 1025) having [type]. The type endpoint also lists
+     * form ids >= 10000; those are dropped, so a species whose *form* has
+     * the type but whose default form doesn't (e.g. Alolan Raichu's
+     * Psychic) won't match — acceptable v1 limitation.
+     */
+    suspend fun pokemonIdsByType(type: String): Set<Int> {
+        val response: TypePokemonResponse =
+            getJson("https://pokeapi.co/api/v2/type/$type")
+        return response.pokemon.mapNotNull { it.pokemon.id }
+            .filter { it in 1..1025 }.toSet()
+    }
+
+    /** Species ids introduced in generation [generation] (1..9). */
+    suspend fun pokemonIdsByGeneration(generation: Int): Set<Int> {
+        val response: GenerationResponse =
+            getJson("https://pokeapi.co/api/v2/generation/$generation")
+        return response.pokemonSpecies.mapNotNull { it.id }
+            .filter { it in 1..1025 }.toSet()
+    }
+
+    /**
+     * Species ids (<= 1025) having ability [slug], hidden ability
+     * included. Form ids >= 10000 are dropped like in [pokemonIdsByType].
+     */
+    suspend fun pokemonIdsByAbility(slug: String): Set<Int> {
+        val response: AbilityPokemonResponse =
+            getJson("https://pokeapi.co/api/v2/ability/$slug")
+        return response.pokemon.mapNotNull { it.pokemon.id }
+            .filter { it in 1..1025 }.toSet()
+    }
+
+    /** All ability slugs, for filter autocomplete. One cached request. */
+    suspend fun abilityNames(): List<String> {
+        val response: PokemonListResponse =
+            getJson("https://pokeapi.co/api/v2/ability?limit=100000")
+        return response.results.map { it.name }.filter { it.isNotBlank() }
+    }
+
     /**
      * TCG cards for a species, searched by its English base name so forms
      * (Mega, Alolan, ...) still find the species' cards. Capped at one page

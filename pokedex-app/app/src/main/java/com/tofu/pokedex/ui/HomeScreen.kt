@@ -2,12 +2,14 @@ package com.tofu.pokedex.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,8 +20,11 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Search
@@ -55,6 +60,9 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.tofu.pokedex.data.PokeRepository
 import com.tofu.pokedex.data.PokemonListEntry
+import com.tofu.pokedex.data.TypeChart
+import com.tofu.pokedex.data.prettify
+import com.tofu.pokedex.data.typeName
 import com.tofu.pokedex.data.spriteUrl
 
 private sealed interface HomeState {
@@ -63,7 +71,7 @@ private sealed interface HomeState {
     data class Error(val message: String) : HomeState
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     repository: PokeRepository,
@@ -80,6 +88,95 @@ fun HomeScreen(
     var query by remember { mutableStateOf("") }
     var favoritesOnly by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableStateOf(0) }
+
+    // Search filters (session only, not persisted). Each selected filter
+    // resolves to a set of species ids via PokéAPI; the list shows the
+    // intersection of all active filters, search text, and favorites.
+    val de = settings.language == "de"
+    var filtersExpanded by remember { mutableStateOf(false) }
+    var selectedType by remember { mutableStateOf<String?>(null) }
+    var typeIds by remember { mutableStateOf<Set<Int>?>(null) }
+    var selectedGeneration by remember { mutableStateOf<Int?>(null) }
+    var generationIds by remember { mutableStateOf<Set<Int>?>(null) }
+    var abilityQuery by remember { mutableStateOf("") }
+    var selectedAbility by remember { mutableStateOf<String?>(null) }
+    var abilityIds by remember { mutableStateOf<Set<Int>?>(null) }
+    var abilityNames by remember { mutableStateOf<List<String>>(emptyList()) }
+    var filtersLoading by remember { mutableStateOf(0) }
+    var filterError by remember { mutableStateOf<String?>(null) }
+    val activeFilterCount = listOfNotNull(
+        selectedType, selectedGeneration, selectedAbility
+    ).size
+
+    LaunchedEffect(selectedType) {
+        val type = selectedType
+        if (type == null) {
+            typeIds = null
+        } else {
+            filtersLoading++
+            filterError = null
+            runCatching { repository.pokemonIdsByType(type) }
+                .onSuccess { if (selectedType == type) typeIds = it }
+                .onFailure {
+                    if (selectedType == type) {
+                        filterError =
+                            if (de) "Typ-Filter konnte nicht geladen werden."
+                            else "Couldn't load the type filter."
+                        selectedType = null
+                    }
+                }
+            filtersLoading--
+        }
+    }
+    LaunchedEffect(selectedGeneration) {
+        val generation = selectedGeneration
+        if (generation == null) {
+            generationIds = null
+        } else {
+            filtersLoading++
+            filterError = null
+            runCatching { repository.pokemonIdsByGeneration(generation) }
+                .onSuccess {
+                    if (selectedGeneration == generation) generationIds = it
+                }
+                .onFailure {
+                    if (selectedGeneration == generation) {
+                        filterError =
+                            if (de) "Generationen-Filter konnte nicht geladen werden."
+                            else "Couldn't load the generation filter."
+                        selectedGeneration = null
+                    }
+                }
+            filtersLoading--
+        }
+    }
+    LaunchedEffect(selectedAbility) {
+        val ability = selectedAbility
+        if (ability == null) {
+            abilityIds = null
+        } else {
+            filtersLoading++
+            filterError = null
+            runCatching { repository.pokemonIdsByAbility(ability) }
+                .onSuccess { if (selectedAbility == ability) abilityIds = it }
+                .onFailure {
+                    if (selectedAbility == ability) {
+                        filterError =
+                            if (de) "Fähigkeiten-Filter konnte nicht geladen werden."
+                            else "Couldn't load the ability filter."
+                        selectedAbility = null
+                    }
+                }
+            filtersLoading--
+        }
+    }
+    // Ability slug list for autocomplete, fetched once when filters open.
+    LaunchedEffect(filtersExpanded) {
+        if (filtersExpanded && abilityNames.isEmpty()) {
+            abilityNames = runCatching { repository.abilityNames() }
+                .getOrDefault(emptyList())
+        }
+    }
 
     LaunchedEffect(reloadKey) {
         state = HomeState.Loading
@@ -124,7 +221,9 @@ fun HomeScreen(
             )
 
             Row(
-                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilterChip(
@@ -149,7 +248,24 @@ fun HomeScreen(
                         )
                     }
                 )
-                Spacer(Modifier.weight(1f))
+                FilterChip(
+                    selected = filtersExpanded || activeFilterCount > 0,
+                    onClick = { filtersExpanded = !filtersExpanded },
+                    label = {
+                        Text(
+                            "Filter" +
+                                if (activeFilterCount > 0) " ($activeFilterCount)"
+                                else ""
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Filled.FilterList,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
                 FilterChip(
                     selected = viewMode == HomeViewMode.LIST,
                     onClick = { onViewModeChange(HomeViewMode.LIST) },
@@ -179,6 +295,216 @@ fun HomeScreen(
                 )
             }
 
+            // Active filters stay visible (and removable) even when the
+            // filter panel is collapsed.
+            if (activeFilterCount > 0) {
+                Row(
+                    Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    selectedType?.let { type ->
+                        FilterChip(
+                            selected = true,
+                            onClick = { selectedType = null },
+                            label = { Text(typeName(type, de)) },
+                            trailingIcon = {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription =
+                                        if (de) "Typ-Filter entfernen"
+                                        else "Clear type filter",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
+                    selectedGeneration?.let { generation ->
+                        FilterChip(
+                            selected = true,
+                            onClick = { selectedGeneration = null },
+                            label = {
+                                Text(
+                                    (if (de) "Generation " else "Gen ") +
+                                        romanNumeral(generation)
+                                )
+                            },
+                            trailingIcon = {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription =
+                                        if (de) "Generationen-Filter entfernen"
+                                        else "Clear generation filter",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
+                    selectedAbility?.let { ability ->
+                        FilterChip(
+                            selected = true,
+                            onClick = {
+                                selectedAbility = null
+                                abilityQuery = ""
+                            },
+                            label = { Text(prettify(ability)) },
+                            trailingIcon = {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription =
+                                        if (de) "Fähigkeiten-Filter entfernen"
+                                        else "Clear ability filter",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
+                    if (filtersLoading > 0) {
+                        CircularProgressIndicator(Modifier.size(18.dp))
+                    }
+                }
+            }
+            filterError?.let { error ->
+                Text(
+                    error,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                )
+            }
+
+            if (filtersExpanded) {
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    Text(
+                        if (de) "Typ" else "Type",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    Row(
+                        Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TypeChart.types.forEach { type ->
+                            FilterChip(
+                                selected = selectedType == type,
+                                onClick = {
+                                    selectedType =
+                                        if (selectedType == type) null else type
+                                },
+                                label = { Text(typeName(type, de)) }
+                            )
+                        }
+                    }
+                    Text(
+                        if (de) "Generation" else "Generation",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    Row(
+                        Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        (1..9).forEach { generation ->
+                            FilterChip(
+                                selected = selectedGeneration == generation,
+                                onClick = {
+                                    selectedGeneration =
+                                        if (selectedGeneration == generation) null
+                                        else generation
+                                },
+                                label = { Text(romanNumeral(generation)) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = abilityQuery,
+                        onValueChange = { abilityQuery = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        placeholder = {
+                            Text(
+                                if (de) "Fähigkeit filtern, z. B. Schwebe…"
+                                else "Filter by ability, e.g. Levitate…"
+                            )
+                        },
+                        singleLine = true,
+                        trailingIcon = {
+                            if (abilityQuery.isNotEmpty() ||
+                                selectedAbility != null
+                            ) {
+                                IconButton(onClick = {
+                                    abilityQuery = ""
+                                    selectedAbility = null
+                                }) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription =
+                                            if (de) "Fähigkeiten-Filter entfernen"
+                                            else "Clear ability filter"
+                                    )
+                                }
+                            }
+                        }
+                    )
+                    // Autocomplete over ability slugs (English names;
+                    // PokéAPI has no bulk localized ability list).
+                    val abilityNeedle = abilityQuery.trim().lowercase()
+                        .replace(' ', '-')
+                    if (abilityNeedle.length >= 2 &&
+                        abilityNeedle != selectedAbility
+                    ) {
+                        val suggestions = abilityNames
+                            .filter { it.contains(abilityNeedle) }
+                            .take(8)
+                        if (suggestions.isNotEmpty()) {
+                            FlowRow(
+                                Modifier.padding(
+                                    horizontal = 16.dp, vertical = 4.dp
+                                ),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                suggestions.forEach { slug ->
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = {
+                                            selectedAbility = slug
+                                            abilityQuery = prettify(slug)
+                                        },
+                                        label = { Text(prettify(slug)) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (activeFilterCount > 0) {
+                        Button(
+                            onClick = {
+                                selectedType = null
+                                selectedGeneration = null
+                                selectedAbility = null
+                                abilityQuery = ""
+                            },
+                            modifier = Modifier.padding(
+                                horizontal = 16.dp, vertical = 4.dp
+                            )
+                        ) {
+                            Text(if (de) "Alle Filter zurücksetzen"
+                            else "Clear all filters")
+                        }
+                    }
+                }
+            }
+
             when (val s = state) {
                 HomeState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) {
                     CircularProgressIndicator()
@@ -195,17 +521,32 @@ fun HomeScreen(
                 }
                 is HomeState.Ready -> {
                     val filtered = remember(
-                        s.entries, query, settings.language, favoritesOnly, favorites
+                        s.entries, query, settings.language, favoritesOnly,
+                        favorites, typeIds, generationIds, abilityIds
                     ) {
                         val q = query.trim().lowercase()
                         s.entries.filter { entry ->
                             (!favoritesOnly || entry.id in favorites) &&
+                                (typeIds == null || entry.id in typeIds) &&
+                                (generationIds == null ||
+                                    entry.id in generationIds) &&
+                                (abilityIds == null || entry.id in abilityIds) &&
                                 (q.isEmpty() ||
                                     entry.slug.contains(q) ||
                                     entry.displayName(settings.language)
                                         .lowercase().contains(q) ||
                                     entry.id.toString() == q)
                         }
+                    }
+                    if (activeFilterCount > 0 || query.isNotBlank()) {
+                        Text(
+                            "${filtered.size} Pokémon",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(
+                                horizontal = 16.dp, vertical = 2.dp
+                            )
+                        )
                     }
                     if (filtered.isEmpty()) {
                         Box(Modifier.fillMaxSize(), Alignment.Center) {
@@ -374,4 +715,17 @@ private fun PokemonTile(
             )
         }
     }
+}
+
+private fun romanNumeral(n: Int): String = when (n) {
+    1 -> "I"
+    2 -> "II"
+    3 -> "III"
+    4 -> "IV"
+    5 -> "V"
+    6 -> "VI"
+    7 -> "VII"
+    8 -> "VIII"
+    9 -> "IX"
+    else -> n.toString()
 }

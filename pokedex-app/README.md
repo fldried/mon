@@ -16,6 +16,14 @@ existing ones hide the interesting stuff behind dropdowns and paywalls.
 ### Home
 - Searchable list of all 1025 species (id, name, sprite/artwork).
 - Search matches English slug, localized name, or dex number.
+- **Filters** (Filter chip with active-count badge; panel expands below):
+  type (18 localized chips), generation (I–IX), and ability (text field
+  with autocomplete over ability slugs). Filters combine with search text
+  and All/Favorites as an intersection; active filters stay visible as
+  removable chips even with the panel collapsed, with a result count.
+  Session-only, not persisted. Type/ability filters match species ids
+  only — a form-only typing/ability (e.g. Alolan Raichu's Psychic)
+  doesn't make the species match.
 - Star toggle on every row; **All / Favorites** filter chips show
   favorites only (persisted via DataStore).
 - **List / Tiles view toggle** (icon chips next to the filters,
@@ -48,15 +56,26 @@ existing ones hide the interesting stuff behind dropdowns and paywalls.
 
 ### Pokémon detail (loaded on open)
 - Header: artwork/sprite per setting, localized name (form pages add the
-  form suffix, e.g. "Glurak (Mega X)"), species dex number, type chips,
-  height, weight, abilities on one line with the hidden ability in
-  parentheses.
+  form suffix, e.g. "Glurak (Mega X)"), species dex number, type chips
+  (localized), height, weight, abilities on one line with the hidden
+  ability in parentheses. **Speaker button** next to the name plays the
+  Pokémon's cry (PokéAPI `cries`, latest with legacy fallback).
+- **Ability descriptions**: ability names are tappable; tapping toggles a
+  description block under the header facts. Text is the newest flavor
+  text in the selected language, falling back to its short effect, then
+  English flavor/short effect. German ability names replace the English
+  slugs once details load (all of the Pokémon's abilities load up front,
+  disk-cached).
 - **Swipe left/right** anywhere on the page to go to the next/previous
   dex number (clamped to 1–1025). The flavor-entry pager keeps its own
   horizontal swipes and vertical scrolling is unaffected; swiping
   replaces the current detail screen instead of stacking, so back
   returns toward home.
 - Base stats with color-coded bars and total.
+- **Type effectiveness**: defensive multipliers for the Pokémon's types
+  (Gen VI+ chart, dual types multiplied), grouped Very weak ×4 / Weak ×2
+  / Resistant ×½ / Very resistant ×¼ / Immune ×0 with localized type
+  chips; neutral types summarized in one line. All visible, no dropdown.
 - **All forms visible, including shinies**: every variety of the species
   (default, Mega, regional, …) in a grid, each form showing its normal
   **and** shiny image side by side — no toggle hiding one. Images follow
@@ -173,9 +192,10 @@ dependencies from Google Maven / Maven Central.
   species' Forms section (and from the team screen if added there).
 - German names in the *list* come from veekun's CSV; if that fetch fails,
   the list falls back to English (detail pages always use PokéAPI names).
-- Ability names/descriptions and type names are shown in English
-  (prettified slugs); species names, genus, flavor entries, trivia, and
-  move names are localized.
+- Ability names/descriptions, type names, species names, genus, flavor
+  entries, trivia, and move names are localized (ability description
+  falls back to English when no German text exists; ability *filter*
+  autocomplete uses English slugs).
 - Moves are merged per generation across its version groups (e.g. Gen VIII
   base games + DLC + BDSP + Legends: Arceus share one page); moves limited
   to some version groups are annotated, but there is no per-game learnset
@@ -184,15 +204,14 @@ dependencies from Google Maven / Maven Central.
   cards (totals are shown).
 - TCG API without a key is rate-limited (~1000 requests/day/IP); responses
   are cached, and adding a free API key later is a one-line change.
-- No app icon yet (default Android icon), no release signing config.
+- No release signing config yet. (Adaptive launcher icon: original
+  red/white capture-ball vector on dark background.)
 
 ## Next-step ideas
 
 - Per-version-group learnsets (split the merged generation pages by game).
-- Ability descriptions (localized), type effectiveness chart per Pokémon.
-- Cry playback (PokéAPI `cries`).
 - Offline-first database (Room) seeded from the cache.
-- Proper launcher icon and a name that isn't just "Pokédex".
+- A name that isn't just "Pokédex".
 
 ## Project layout
 
@@ -204,10 +223,10 @@ app/src/main/java/com/tofu/pokedex/
   data/TypeChart.kt        type-effectiveness chart + localized type names
   data/Trivia.kt           Bisafans/Bulbapedia fun-fact parsing
   data/History.kt          Bulbapedia base-stat era parsing
-  ui/HomeScreen.kt         searchable species list
-  ui/DetailScreen.kt       stats, entries pager, evolution, trivia,
-                           change history, moves,
-                          encounters, TCG grid
+  ui/HomeScreen.kt         searchable species list + type/gen/ability filters
+  ui/DetailScreen.kt       header + cry + abilities, stats, type
+                           effectiveness, entries pager, evolution, trivia,
+                           change history, moves, encounters, TCG grid
   ui/SettingsScreen.kt     language + sprite style toggles
   ui/TeamScreen.kt         team slots, favorites quick-add, coverage analysis
   ui/SettingsStore.kt      DataStore persistence (settings, favorites, team)

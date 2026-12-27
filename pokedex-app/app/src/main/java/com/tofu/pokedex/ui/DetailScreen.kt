@@ -1,5 +1,7 @@
 package com.tofu.pokedex.ui
 
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
@@ -47,6 +50,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -65,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.tofu.pokedex.data.AbilityDetail
+import com.tofu.pokedex.data.AbilitySlot
 import com.tofu.pokedex.data.ChainLink
 import com.tofu.pokedex.data.Encounter
 import com.tofu.pokedex.data.MoveDetail
@@ -77,7 +83,9 @@ import com.tofu.pokedex.data.TcgCard
 import com.tofu.pokedex.data.TcgCardsResponse
 import com.tofu.pokedex.data.TriviaResult
 import com.tofu.pokedex.data.Variety
+import com.tofu.pokedex.data.TypeChart
 import com.tofu.pokedex.data.prettify
+import com.tofu.pokedex.data.typeName
 import com.tofu.pokedex.data.spriteUrl
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -283,7 +291,7 @@ private fun DetailContent(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        item { Header(data, settings) }
+        item { Header(data, repository, settings) }
         item {
             TeamButton(
                 inTeam = inTeam,
@@ -294,6 +302,7 @@ private fun DetailContent(
             )
         }
         item { StatsSection(data.pokemon, de) }
+        item { TypeEffectivenessSection(data.pokemon, de) }
         item { FormsSection(data, repository, settings, de, onFormClick) }
         item { FlavorSection(data.species, settings.language, de) }
         data.evolution?.let { chain ->
@@ -370,7 +379,7 @@ private fun displayName(data: DetailData, language: String): String {
 }
 
 @Composable
-private fun Header(data: DetailData, settings: AppSettings) {
+private fun Header(data: DetailData, repository: PokeRepository, settings: AppSettings) {
     val p = data.pokemon
     val artwork = settings.spriteStyle == SpriteStyle.ARTWORK
     val imageUrl = if (artwork) {
@@ -386,44 +395,323 @@ private fun Header(data: DetailData, settings: AppSettings) {
             modifier = Modifier.size(if (artwork) 220.dp else 160.dp),
             contentScale = ContentScale.Fit
         )
-        Text(
-            displayName(data, settings.language),
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                displayName(data, settings.language),
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold
+            )
+            CryButton(
+                url = p.cries?.latest ?: p.cries?.legacy,
+                de = settings.language == "de"
+            )
+        }
         Text(
             "#%04d".format(data.species.id),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            p.types.sortedBy { it.slot }.forEach { TypeChip(it.type.name) }
+            p.types.sortedBy { it.slot }.forEach {
+                TypeChip(it.type.name, settings.language == "de")
+            }
         }
         Spacer(Modifier.height(12.dp))
         val de = settings.language == "de"
         FactRow(if (de) "Größe" else "Height", "%.1f m".format(p.height / 10.0))
         FactRow(if (de) "Gewicht" else "Weight", "%.1f kg".format(p.weight / 10.0))
-        // Abilities on one line; the hidden ability goes in parentheses.
-        val normalAbilities = p.abilities.filter { !it.isHidden }
-            .sortedBy { it.slot }
-            .joinToString(", ") { prettify(it.ability?.name ?: "none") }
-        val hiddenAbilities = p.abilities.filter { it.isHidden }
-            .sortedBy { it.slot }
-            .joinToString(", ") { prettify(it.ability?.name ?: "none") }
-        if (normalAbilities.isNotEmpty() || hiddenAbilities.isNotEmpty()) {
-            FactRow(
-                if (de) "Fähigkeiten" else "Abilities",
-                listOf(
-                    normalAbilities,
-                    if (hiddenAbilities.isNotEmpty()) "($hiddenAbilities)" else ""
-                ).filter { it.isNotEmpty() }.joinToString(" ")
+        AbilitiesBlock(data, repository, settings)
+    }
+}
+
+/**
+ * Speaker button playing the Pokémon's cry (ogg from PokéAPI). Hidden when
+ * no cry URL exists. A new tap stops the previous playback; the player is
+ * released on completion, error, and when the header leaves composition.
+ */
+@Composable
+private fun CryButton(url: String?, de: Boolean) {
+    if (url.isNullOrBlank()) return
+    val playerRef = remember {
+        java.util.concurrent.atomic.AtomicReference<MediaPlayer?>(null)
+    }
+    DisposableEffect(Unit) {
+        onDispose { playerRef.getAndSet(null)?.release() }
+    }
+    IconButton(onClick = {
+        playerRef.getAndSet(null)?.release()
+        val player = MediaPlayer()
+        playerRef.set(player)
+        runCatching {
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
             )
+            player.setDataSource(url)
+            player.setOnPreparedListener { it.start() }
+            player.setOnCompletionListener {
+                it.release()
+                playerRef.compareAndSet(it, null)
+            }
+            player.setOnErrorListener { mp, _, _ ->
+                mp.release()
+                playerRef.compareAndSet(mp, null)
+                true
+            }
+            player.prepareAsync()
+        }.onFailure {
+            player.release()
+            playerRef.compareAndSet(player, null)
+        }
+    }) {
+        Icon(
+            Icons.Filled.VolumeUp,
+            contentDescription = if (de) "Ruf abspielen" else "Play cry",
+            tint = MaterialTheme.colorScheme.primary
+        )
+    }
+}
+
+/**
+ * Abilities on one line, hidden ability in parentheses — each name is
+ * tappable and toggles a description block underneath. Details for all
+ * of this Pokémon's abilities (usually 2–3) load up front so German
+ * names replace the English slugs as soon as they arrive and tapping is
+ * instant; everything is disk-cached after the first visit.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AbilitiesBlock(
+    data: DetailData,
+    repository: PokeRepository,
+    settings: AppSettings
+) {
+    val p = data.pokemon
+    val de = settings.language == "de"
+    val slots = p.abilities.filter { it.ability != null }
+        .sortedWith(compareBy({ it.isHidden }, { it.slot }))
+    if (slots.isEmpty()) return
+
+    val details = remember(p.id) { mutableStateMapOf<Int, AbilityDetail>() }
+    var loadFinished by remember(p.id) { mutableStateOf(false) }
+    var selectedId by remember(p.id) { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(p.id) {
+        loadFinished = false
+        coroutineScope {
+            slots.mapNotNull { it.ability?.id }.distinct().map { abilityId ->
+                async {
+                    runCatching { repository.ability(abilityId) }.getOrNull()
+                        ?.let { details[abilityId] = it }
+                }
+            }.awaitAll()
+        }
+        loadFinished = true
+    }
+
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 2.dp)
+        ) {
+            Text(
+                if (de) "Fähigkeiten" else "Abilities",
+                Modifier.weight(1f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            FlowRow(
+                Modifier.weight(1.4f),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                val normal = slots.filter { !it.isHidden }
+                val hidden = slots.filter { it.isHidden }
+                normal.forEachIndexed { index, slot ->
+                    AbilityNameText(
+                        slot = slot,
+                        detail = slot.ability?.id?.let { details[it] },
+                        language = settings.language,
+                        selected = selectedId == slot.ability?.id,
+                        onClick = {
+                            val id = slot.ability?.id
+                            selectedId = if (selectedId == id) null else id
+                        }
+                    )
+                    if (index < normal.lastIndex) {
+                        Text(",", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                if (hidden.isNotEmpty()) {
+                    Text("(", style = MaterialTheme.typography.bodyMedium)
+                    hidden.forEachIndexed { index, slot ->
+                        AbilityNameText(
+                            slot = slot,
+                            detail = slot.ability?.id?.let { details[it] },
+                            language = settings.language,
+                            selected = selectedId == slot.ability?.id,
+                            onClick = {
+                                val id = slot.ability?.id
+                                selectedId = if (selectedId == id) null else id
+                            }
+                        )
+                        if (index < hidden.lastIndex) {
+                            Text(",", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    Text(")", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+
+        val selectedSlot = slots.firstOrNull { it.ability?.id == selectedId }
+        if (selectedSlot != null) {
+            val detail = selectedId?.let { details[it] }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(12.dp)
+            ) {
+                Column {
+                    Text(
+                        (detail?.localizedName(settings.language)
+                            ?: prettify(selectedSlot.ability?.name ?: "none")) +
+                            if (selectedSlot.isHidden) {
+                                if (de) " (versteckte Fähigkeit)"
+                                else " (hidden ability)"
+                            } else "",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    when {
+                        detail != null -> Text(
+                            detail.description(settings.language)
+                                ?: if (de) "Keine Beschreibung verfügbar."
+                                else "No description available.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        !loadFinished -> Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (de) "Lädt…" else "Loading…",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        else -> Text(
+                            if (de) "Beschreibung konnte nicht geladen werden."
+                            else "Couldn't load the description.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-fun TypeChip(type: String) {
+private fun AbilityNameText(
+    slot: AbilitySlot,
+    detail: AbilityDetail?,
+    language: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Text(
+        detail?.localizedName(language)
+            ?: prettify(slot.ability?.name ?: "none"),
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 2.dp, vertical = 1.dp)
+    )
+}
+
+/**
+ * Defensive type effectiveness for this Pokémon's types (Gen VI+ chart,
+ * dual types multiplied). All non-neutral attacking types visible at
+ * once, grouped by multiplier; neutral types get one summary line.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TypeEffectivenessSection(pokemon: PokemonDetail, de: Boolean) {
+    val defending = pokemon.types.sortedBy { it.slot }.map { it.type.name }
+    if (defending.isEmpty()) return
+    val byMultiplier = TypeChart.types
+        .groupBy { TypeChart.multiplier(it, defending) }
+    Column {
+        SectionTitle(if (de) "Typeneffektivitäten" else "Type effectiveness")
+        val groups = listOf(
+            4.0 to (if (de) "Sehr schwach" else "Very weak"),
+            2.0 to (if (de) "Schwach" else "Weak"),
+            0.5 to (if (de) "Resistent" else "Resistant"),
+            0.25 to (if (de) "Sehr resistent" else "Very resistant"),
+            0.0 to (if (de) "Immun" else "Immune")
+        )
+        groups.forEach { (multiplier, label) ->
+            val types = byMultiplier[multiplier].orEmpty()
+            if (types.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "$label ×${formatMultiplier(multiplier)}",
+                        Modifier.width(150.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    FlowRow(
+                        Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        types.forEach { TypeChip(it, de) }
+                    }
+                }
+            }
+        }
+        val neutral = byMultiplier[1.0].orEmpty()
+        if (neutral.isNotEmpty()) {
+            Text(
+                (if (de) "Neutral (×1): " else "Neutral (×1): ") +
+                    neutral.joinToString(", ") { typeName(it, de) },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+        }
+    }
+}
+
+private fun formatMultiplier(multiplier: Double): String = when (multiplier) {
+    4.0 -> "4"
+    2.0 -> "2"
+    1.0 -> "1"
+    0.5 -> "½"
+    0.25 -> "¼"
+    0.0 -> "0"
+    else -> multiplier.toString()
+}
+
+@Composable
+fun TypeChip(type: String, de: Boolean = false, suffix: String = "") {
     Box(
         Modifier
             .clip(RoundedCornerShape(50))
@@ -431,7 +719,7 @@ fun TypeChip(type: String) {
             .padding(horizontal = 14.dp, vertical = 4.dp)
     ) {
         Text(
-            prettify(type),
+            typeName(type, de) + suffix,
             color = Color.White,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold

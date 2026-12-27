@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original generic capture-ball mark: red top half, white bottom half,
+     dark equator band and center button, centered in the adaptive-icon
+     safe zone (108dp canvas, ball radius 34dp). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- white ball -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,20 a34,34 0 1,0 0.001,0 z" />
+    <!-- red top half -->
+    <path
+        android:fillColor="#E3350D"
+        android:pathData="M20,54 a34,34 0 0,1 68,0 z" />
+    <!-- equator band, edges follow the ball outline -->
+    <path
+        android:fillColor="#212121"
+        android:pathData="M20.18,50.5 L87.82,50.5 A34,34 0 0,1 87.82,57.5 L20.18,57.5 A34,34 0 0,1 20.18,50.5 Z" />
+    <!-- outline -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#212121"
+        android:strokeWidth="3"
+        android:pathData="M54,20 a34,34 0 1,0 0.001,0 z" />
+    <!-- center button ring -->
+    <path
+        android:fillColor="#212121"
+        android:pathData="M54,43.5 a10.5,10.5 0 1,0 0.001,0 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,47.5 a6.5,6.5 0 1,0 0.001,0 z" />
+    <path
+        android:fillColor="#E3350D"
+        android:pathData="M54,51 a3,3 0 1,0 0.001,0 z" />
+</vector>
