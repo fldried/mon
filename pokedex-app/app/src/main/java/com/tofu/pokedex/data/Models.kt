@@ -37,7 +37,8 @@ data class PokemonDetail(
     val species: NamedResource,
     val sprites: Sprites = Sprites(),
     @SerialName("past_types") val pastTypes: List<PastTypes> = emptyList(),
-    @SerialName("past_abilities") val pastAbilities: List<PastAbilities> = emptyList()
+    @SerialName("past_abilities") val pastAbilities: List<PastAbilities> = emptyList(),
+    val moves: List<PokemonMove> = emptyList()
 )
 
 @Serializable
@@ -86,6 +87,38 @@ data class PastAbilities(
     val generation: NamedResource,
     val abilities: List<AbilitySlot> = emptyList()
 )
+
+// ------------------------------------------------------------------ Moves ---
+
+@Serializable
+data class PokemonMove(
+    val move: NamedResource,
+    @SerialName("version_group_details")
+    val versionGroupDetails: List<VersionGroupDetail> = emptyList()
+)
+
+@Serializable
+data class VersionGroupDetail(
+    @SerialName("level_learned_at") val levelLearnedAt: Int = 0,
+    @SerialName("version_group") val versionGroup: NamedResource,
+    @SerialName("move_learn_method") val moveLearnMethod: NamedResource
+)
+
+/** PokéAPI /move/{id} — fetched lazily per move for the selected generation. */
+@Serializable
+data class MoveDetail(
+    val id: Int = 0,
+    val name: String = "",
+    val type: NamedResource? = null,
+    val power: Int? = null,
+    val accuracy: Int? = null,
+    val pp: Int? = null,
+    @SerialName("damage_class") val damageClass: NamedResource? = null,
+    val names: List<LocalizedName> = emptyList()
+) {
+    fun localizedName(language: String): String? =
+        names.firstOrNull { it.language.name == language }?.name
+}
 
 // ---------------------------------------------------------------- Species ---
 

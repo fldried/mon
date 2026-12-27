@@ -47,6 +47,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,6 +65,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.tofu.pokedex.data.ChainLink
 import com.tofu.pokedex.data.Encounter
+import com.tofu.pokedex.data.MoveDetail
 import com.tofu.pokedex.data.EvolutionDetail
 import com.tofu.pokedex.data.PokeRepository
 import com.tofu.pokedex.data.PokemonDetail
@@ -78,6 +80,8 @@ import com.tofu.pokedex.data.spriteUrl
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 private data class DetailData(
     val pokemon: PokemonDetail,
@@ -286,6 +290,7 @@ private fun DetailContent(
         }
         item { TriviaSection(data, repository, settings.language, de) }
         item { HistorySection(data, repository, de) }
+        item { MovesSection(data.pokemon, repository, de) }
         item { EncountersSection(data.encounters, de) }
         item { TcgSection(data.tcg, de) }
     }
@@ -1268,6 +1273,282 @@ private fun eraChanges(prev: StatEra, era: StatEra, de: Boolean): String {
             "${prev.total} → ${era.total}"
     }
     return changes.joinToString(", ")
+}
+
+// -------------------------------------------------------------------- moves
+
+/** One move in one generation via one learn method (merged across version groups). */
+private data class MoveEntry(
+    val moveId: Int,
+    val slug: String,
+    val method: String,
+    val level: Int,
+    val versionGroups: Set<String>
+)
+
+private data class GenMoves(
+    val generation: Int?, // null = unknown version groups, shown as "Other"
+    val groupsPresent: Set<String>,
+    val byMethod: Map<String, List<MoveEntry>>
+)
+
+private val versionGroupGeneration: Map<String, Int> = buildMap {
+    listOf("red-blue", "yellow", "red-green-japan", "blue-japan")
+        .forEach { put(it, 1) }
+    listOf("gold-silver", "crystal").forEach { put(it, 2) }
+    listOf("ruby-sapphire", "emerald", "firered-leafgreen", "colosseum", "xd")
+        .forEach { put(it, 3) }
+    listOf("diamond-pearl", "platinum", "heartgold-soulsilver")
+        .forEach { put(it, 4) }
+    listOf("black-white", "black-2-white-2").forEach { put(it, 5) }
+    listOf("x-y", "omega-ruby-alpha-sapphire").forEach { put(it, 6) }
+    listOf(
+        "sun-moon", "ultra-sun-ultra-moon", "lets-go-pikachu-lets-go-eevee"
+    ).forEach { put(it, 7) }
+    listOf(
+        "sword-shield", "the-isle-of-armor", "the-crown-tundra",
+        "brilliant-diamond-shining-pearl", "legends-arceus"
+    ).forEach { put(it, 8) }
+    listOf(
+        "scarlet-violet", "the-teal-mask", "the-indigo-disk",
+        "legends-za", "mega-dimension"
+    ).forEach { put(it, 9) }
+}
+
+private fun romanNumeral(n: Int): String = when (n) {
+    1 -> "I"; 2 -> "II"; 3 -> "III"; 4 -> "IV"; 5 -> "V"
+    6 -> "VI"; 7 -> "VII"; 8 -> "VIII"; 9 -> "IX"; 10 -> "X"
+    else -> n.toString()
+}
+
+private val moveMethodOrder =
+    listOf("level-up", "machine", "egg", "tutor", "train")
+
+private fun moveMethodLabel(method: String, de: Boolean): String = when (method) {
+    "level-up" -> if (de) "Levelaufstieg" else "Level-up"
+    "machine" -> if (de) "TM/VM" else "TM/HM"
+    "egg" -> if (de) "Ei-Attacken" else "Egg moves"
+    "tutor" -> "Tutor"
+    "train" -> "Training"
+    else -> prettify(method)
+}
+
+/**
+ * Moves per generation, no dropdowns: generation chips (all visible,
+ * horizontally scrollable, latest generation preselected) and below them
+ * the full learnset grouped by learn method. Version groups within a
+ * generation are merged; a move that only exists in some of the
+ * generation's version groups gets those groups named in small print.
+ * Move details (type/power/accuracy/PP/class, German name) are fetched
+ * lazily for the selected generation only, max 8 in parallel, and kept in
+ * a snapshot map so rows fill in individually without recomposing the list.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MovesSection(pokemon: PokemonDetail, repository: PokeRepository, de: Boolean) {
+    val generations = remember(pokemon.id) {
+        // gen -> method -> moveId -> merged entry; plus groups present per gen
+        val merged = mutableMapOf<Int?, MutableMap<String, MutableMap<Int, MoveEntry>>>()
+        val groupsPresent = mutableMapOf<Int?, MutableSet<String>>()
+        pokemon.moves.forEach { pokemonMove ->
+            val moveId = pokemonMove.move.id ?: return@forEach
+            pokemonMove.versionGroupDetails.forEach { detail ->
+                val group = detail.versionGroup.name
+                val generation = versionGroupGeneration[group]
+                groupsPresent.getOrPut(generation) { mutableSetOf() } += group
+                val byMethod = merged.getOrPut(generation) { mutableMapOf() }
+                val byId = byMethod.getOrPut(detail.moveLearnMethod.name) { mutableMapOf() }
+                val existing = byId[moveId]
+                byId[moveId] = if (existing == null) {
+                    MoveEntry(
+                        moveId = moveId,
+                        slug = pokemonMove.move.name,
+                        method = detail.moveLearnMethod.name,
+                        level = detail.levelLearnedAt,
+                        versionGroups = setOf(group)
+                    )
+                } else {
+                    existing.copy(
+                        level = listOf(existing.level, detail.levelLearnedAt)
+                            .filter { it > 0 }.minOrNull() ?: 0,
+                        versionGroups = existing.versionGroups + group
+                    )
+                }
+            }
+        }
+        merged.entries
+            .sortedWith(compareBy({ it.key == null }, { it.key ?: 0 }))
+            .map { (generation, byMethod) ->
+                val sortedMethods = byMethod.entries
+                    .sortedWith(
+                        compareBy(
+                            { moveMethodOrder.indexOf(it.key).let { i -> if (i < 0) 99 else i } },
+                            { it.key }
+                        )
+                    )
+                    .associate { (method, byId) ->
+                        method to byId.values.sortedWith(
+                            if (method == "level-up") {
+                                compareBy({ it.level == 0 }, { it.level }, { it.slug })
+                            } else {
+                                compareBy { it.slug }
+                            }
+                        )
+                    }
+                GenMoves(
+                    generation = generation,
+                    groupsPresent = groupsPresent[generation].orEmpty(),
+                    byMethod = sortedMethods
+                )
+            }
+    }
+
+    Column {
+        SectionTitle(if (de) "Attacken" else "Moves")
+        if (generations.isEmpty()) {
+            Text(
+                if (de) "Keine Attacken verzeichnet." else "No moves recorded.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            return@Column
+        }
+
+        var selectedGeneration by remember(pokemon.id) {
+            mutableStateOf(
+                generations.lastOrNull { it.generation != null }?.generation
+                    ?: generations.last().generation
+            )
+        }
+        val selected = generations.firstOrNull { it.generation == selectedGeneration }
+            ?: generations.last()
+
+        // Move details, fetched lazily per selected generation (cached in
+        // memory here and on disk by OkHttp, so revisiting a gen is free).
+        val moveDetails = remember(pokemon.id) {
+            mutableStateMapOf<Int, MoveDetail>()
+        }
+        LaunchedEffect(pokemon.id, selectedGeneration) {
+            val missing = selected.byMethod.values.flatten()
+                .map { it.moveId }.distinct()
+                .filter { it !in moveDetails }
+            if (missing.isEmpty()) return@LaunchedEffect
+            val semaphore = Semaphore(8)
+            coroutineScope {
+                missing.map { moveId ->
+                    async {
+                        semaphore.withPermit {
+                            runCatching { repository.move(moveId) }.getOrNull()
+                                ?.let { moveDetails[moveId] = it }
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            generations.forEach { gen ->
+                FilterChip(
+                    selected = gen.generation == selectedGeneration,
+                    onClick = { selectedGeneration = gen.generation },
+                    label = {
+                        Text(
+                            gen.generation?.let { "Gen. ${romanNumeral(it)}" }
+                                ?: if (de) "Sonstige" else "Other"
+                        )
+                    }
+                )
+            }
+        }
+
+        selected.byMethod.forEach { (method, entries) ->
+            Text(
+                "${moveMethodLabel(method, de)} (${entries.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 14.dp, bottom = 4.dp)
+            )
+            entries.forEach { entry ->
+                MoveRow(entry, moveDetails[entry.moveId], selected, de)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoveRow(
+    entry: MoveEntry,
+    detail: MoveDetail?,
+    generation: GenMoves,
+    de: Boolean
+) {
+    val name = (if (de) detail?.localizedName("de") else null)
+        ?: prettify(entry.slug)
+    Column(Modifier.padding(vertical = 3.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                name + if (entry.method == "level-up" && entry.level > 0) {
+                    " · Lv. ${entry.level}"
+                } else "",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
+            )
+            detail?.type?.name?.let { type ->
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(typeColor(type))
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        prettify(type),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+        val subline = buildList {
+            detail?.let { d ->
+                add(
+                    listOf(
+                        (if (de) "Stärke " else "Power ") + (d.power?.toString() ?: "—"),
+                        (if (de) "Genauigkeit " else "Accuracy ") +
+                            (d.accuracy?.let { "$it%" } ?: "—"),
+                        "${d.pp?.toString() ?: "—"} PP",
+                        when (d.damageClass?.name) {
+                            "physical" -> if (de) "Physisch" else "Physical"
+                            "special" -> if (de) "Spezial" else "Special"
+                            "status" -> "Status"
+                            else -> d.damageClass?.name?.let { prettify(it) } ?: ""
+                        }
+                    ).filter { it.isNotBlank() }.joinToString(" · ")
+                )
+            }
+            // Only in some of this generation's version groups? Name them.
+            if (generation.groupsPresent.size > 1 &&
+                entry.versionGroups != generation.groupsPresent
+            ) {
+                add(
+                    entry.versionGroups.sorted()
+                        .joinToString(", ") { prettify(it.removePrefix("the-")) }
+                )
+            }
+        }
+        if (subline.isNotEmpty()) {
+            Text(
+                subline.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 }
 
 // --------------------------------------------------------------- encounters

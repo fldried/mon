@@ -86,6 +86,16 @@ existing ones hide the interesting stuff behind dropdowns and paywalls.
   from PokéAPI's `past_types` / `past_abilities`. Loads independently;
   hides itself if Bulbapedia is unreachable and there is no past
   type/ability data.
+- **Moves per generation, no dropdowns**: generation chips (all visible,
+  latest generation preselected) and below them the full learnset grouped
+  by learn method — level-up (sorted by level), TM/HM, egg, tutor, other
+  methods — with counts per method. Move rows show type chip,
+  power/accuracy/PP, damage class, and the German move name in German
+  mode; details are fetched lazily for the selected generation only
+  (max 8 parallel, disk-cached) and fill in row by row. Version groups
+  within a generation are merged; a move that exists in only some of the
+  generation's version groups names those groups in small print.
+  Unknown version groups land on an "Other" chip instead of being dropped.
 - **Encounters, collapsed by default**: the locations section starts
   closed; tapping its header expands it, and each game is a clickable
   button/chip — only the selected game's locations are shown (location
@@ -154,11 +164,13 @@ dependencies from Google Maven / Maven Central.
   but don't have their own detail pages yet.
 - German names in the *list* come from veekun's CSV; if that fetch fails,
   the list falls back to English (detail pages always use PokéAPI names).
-- Historical **base stats** are not shown: PokéAPI doesn't carry them.
-  Needs a supplementary dataset (see next steps).
-- Ability names/descriptions, type names, move names etc. are shown in
-  English (prettified slugs); only species names, genus, and flavor entries
-  are localized so far.
+- Ability names/descriptions and type names are shown in English
+  (prettified slugs); species names, genus, flavor entries, trivia, and
+  move names are localized.
+- Moves are merged per generation across its version groups (e.g. Gen VIII
+  base games + DLC + BDSP + Legends: Arceus share one page); moves limited
+  to some version groups are annotated, but there is no per-game learnset
+  view yet.
 - Encounters capped at 30 lines per game version; TCG grid capped at 99
   cards (totals are shown).
 - TCG API without a key is rate-limited (~1000 requests/day/IP); responses
@@ -167,10 +179,7 @@ dependencies from Google Maven / Maven Central.
 
 ## Next-step ideas
 
-- Historical stats dataset (bundle per-generation base stats, e.g. from
-  veekun's CSVs) to complete the change-history timeline.
-- Moves per generation/version group, shown without dropdowns, with
-  learn methods and level-up levels.
+- Per-version-group learnsets (split the merged generation pages by game).
 - Form/variety detail pages (Mega, regional forms) with their own stats,
   types, and sprites.
 - Ability descriptions (localized), type effectiveness chart per Pokémon.
@@ -190,7 +199,8 @@ app/src/main/java/com/tofu/pokedex/
   data/History.kt          Bulbapedia base-stat era parsing
   ui/HomeScreen.kt         searchable species list
   ui/DetailScreen.kt       stats, entries pager, evolution, trivia,
-                           change history, encounters, TCG grid
+                           change history, moves,
+                          encounters, TCG grid
   ui/SettingsScreen.kt     language + sprite style toggles
   ui/TeamScreen.kt         team slots, favorites quick-add, coverage analysis
   ui/SettingsStore.kt      DataStore persistence (settings, favorites, team)

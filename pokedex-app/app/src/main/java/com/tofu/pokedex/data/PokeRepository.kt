@@ -110,6 +110,10 @@ class PokeRepository(context: Context) {
     suspend fun encounters(pokemonId: Int): List<Encounter> =
         getJson("https://pokeapi.co/api/v2/pokemon/$pokemonId/encounters")
 
+    /** Move details (type/power/accuracy/PP/class + localized names), disk-cached. */
+    suspend fun move(id: Int): MoveDetail =
+        getJson("https://pokeapi.co/api/v2/move/$id")
+
     /**
      * TCG cards for a species, searched by its English base name so forms
      * (Mega, Alolan, ...) still find the species' cards. Capped at one page
