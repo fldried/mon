@@ -527,10 +527,9 @@ fun HomeScreen(
                         val q = query.trim().lowercase()
                         s.entries.filter { entry ->
                             (!favoritesOnly || entry.id in favorites) &&
-                                (typeIds == null || entry.id in typeIds) &&
-                                (generationIds == null ||
-                                    entry.id in generationIds) &&
-                                (abilityIds == null || entry.id in abilityIds) &&
+                                (typeIds?.contains(entry.id) != false) &&
+                                (generationIds?.contains(entry.id) != false) &&
+                                (abilityIds?.contains(entry.id) != false) &&
                                 (q.isEmpty() ||
                                     entry.slug.contains(q) ||
                                     entry.displayName(settings.language)
